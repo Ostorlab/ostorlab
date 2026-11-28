@@ -27,6 +27,9 @@ class Message(_message.Message):
     LIBRARY_VERSION_FIELD_NUMBER: _builtins.int
     LIBRARY_TYPE_FIELD_NUMBER: _builtins.int
     DETAIL_FIELD_NUMBER: _builtins.int
+    CAPTURED_AT_FIELD_NUMBER: _builtins.int
+    PERIOD_FROM_FIELD_NUMBER: _builtins.int
+    PERIOD_TO_FIELD_NUMBER: _builtins.int
     name: _builtins.str
     port: _builtins.int
     schema: _builtins.str
@@ -34,6 +37,14 @@ class Message(_message.Message):
     library_version: _builtins.str
     library_type: _builtins.str
     detail: _builtins.str
+    captured_at: _builtins.str
+    """When the page the library was detected on was captured, as an ISO 8601 date and time in UTC, like
+    2019-01-29T22:43:31Z, for a page a web archive kept; absent for a page loaded during the scan.
+    """
+    period_from: _builtins.str
+    """When the period the message holds starts, as an ISO 8601 date and time in UTC; absent: from the beginning."""
+    period_to: _builtins.str
+    """When it ends, as an ISO 8601 date and time in UTC: the libraries of the archived page cover the period; absent: no period is claimed."""
     def __init__(
         self,
         *,
@@ -44,10 +55,13 @@ class Message(_message.Message):
         library_version: _builtins.str | None = ...,
         library_type: _builtins.str | None = ...,
         detail: _builtins.str | None = ...,
+        captured_at: _builtins.str | None = ...,
+        period_from: _builtins.str | None = ...,
+        period_to: _builtins.str | None = ...,
     ) -> None: ...
-    _HasFieldArgType: _TypeAlias = _typing.Literal["detail", b"detail", "library_name", b"library_name", "library_type", b"library_type", "library_version", b"library_version", "name", b"name", "port", b"port", "schema", b"schema"]  # noqa: Y015
+    _HasFieldArgType: _TypeAlias = _typing.Literal["captured_at", b"captured_at", "detail", b"detail", "library_name", b"library_name", "library_type", b"library_type", "library_version", b"library_version", "name", b"name", "period_from", b"period_from", "period_to", b"period_to", "port", b"port", "schema", b"schema"]  # noqa: Y015
     def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
-    _ClearFieldArgType: _TypeAlias = _typing.Literal["detail", b"detail", "library_name", b"library_name", "library_type", b"library_type", "library_version", b"library_version", "name", b"name", "port", b"port", "schema", b"schema"]  # noqa: Y015
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["captured_at", b"captured_at", "detail", b"detail", "library_name", b"library_name", "library_type", b"library_type", "library_version", b"library_version", "name", b"name", "period_from", b"period_from", "period_to", b"period_to", "port", b"port", "schema", b"schema"]  # noqa: Y015
     def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
     def WhichOneof(self, oneof_group: _Never) -> None: ...
 

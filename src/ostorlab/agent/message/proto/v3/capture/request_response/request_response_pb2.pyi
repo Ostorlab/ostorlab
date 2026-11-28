@@ -116,6 +116,17 @@ class Message(_message.Message):
 
     REQUEST_FIELD_NUMBER: _builtins.int
     RESPONSE_FIELD_NUMBER: _builtins.int
+    CAPTURED_AT_FIELD_NUMBER: _builtins.int
+    PERIOD_FROM_FIELD_NUMBER: _builtins.int
+    PERIOD_TO_FIELD_NUMBER: _builtins.int
+    captured_at: _builtins.str
+    """When the response was captured, as an ISO 8601 date and time in UTC, like 2019-01-29T22:43:31Z, for a response
+    a web archive kept; absent for a response received during the scan.
+    """
+    period_from: _builtins.str
+    """When the period the message holds starts, as an ISO 8601 date and time in UTC; absent: from the beginning."""
+    period_to: _builtins.str
+    """When it ends, as an ISO 8601 date and time in UTC: the message holds everything the archive had for the page in the period; absent: no period is claimed."""
     @_builtins.property
     def request(self) -> Global___request: ...
     @_builtins.property
@@ -125,10 +136,13 @@ class Message(_message.Message):
         *,
         request: Global___request | None = ...,
         response: Global___response | None = ...,
+        captured_at: _builtins.str | None = ...,
+        period_from: _builtins.str | None = ...,
+        period_to: _builtins.str | None = ...,
     ) -> None: ...
-    _HasFieldArgType: _TypeAlias = _typing.Literal["request", b"request", "response", b"response"]  # noqa: Y015
+    _HasFieldArgType: _TypeAlias = _typing.Literal["captured_at", b"captured_at", "period_from", b"period_from", "period_to", b"period_to", "request", b"request", "response", b"response"]  # noqa: Y015
     def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
-    _ClearFieldArgType: _TypeAlias = _typing.Literal["request", b"request", "response", b"response"]  # noqa: Y015
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["captured_at", b"captured_at", "period_from", b"period_from", "period_to", b"period_to", "request", b"request", "response", b"response"]  # noqa: Y015
     def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
     def WhichOneof(self, oneof_group: _Never) -> None: ...
 
