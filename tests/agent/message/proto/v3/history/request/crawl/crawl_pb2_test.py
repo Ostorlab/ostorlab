@@ -7,7 +7,7 @@ from ostorlab.agent.message import serializer
 from ostorlab.agent.message.proto.v3.history.request.crawl import crawl_pb2
 
 
-def testMessageFromData_whenDomainNameWithStart_roundTrips() -> None:
+def testMessageFromData_whenDomainNameWithStart_shouldRoundTrip() -> None:
     data = {"domain_name": {"name": "proton.me"}, "start": "2026-10-30T00:00:00Z"}
 
     serialized = agent_message.Message.from_data("v3.history.request.crawl", data)
@@ -19,7 +19,7 @@ def testMessageFromData_whenDomainNameWithStart_roundTrips() -> None:
     assert deserialized.data == data
 
 
-def testMessageFromData_whenDomainNameWithoutStart_keepsStartUnset() -> None:
+def testMessageFromData_whenDomainNameWithoutStart_shouldKeepStartUnset() -> None:
     serialized = agent_message.Message.from_data(
         "v3.history.request.crawl", {"domain_name": {"name": "proton.me"}}
     )
@@ -32,7 +32,7 @@ def testMessageFromData_whenDomainNameWithoutStart_keepsStartUnset() -> None:
     assert message.HasField("start") is False
 
 
-def testMessage_hasNoIpField() -> None:
+def testMessageDescriptor_whenRead_shouldHaveOnlyDomainNameAndStart() -> None:
     assert [field.name for field in crawl_pb2.Message.DESCRIPTOR.fields] == [
         "domain_name",
         "start",
