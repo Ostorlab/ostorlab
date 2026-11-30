@@ -4,4 +4,5 @@ package ostorlab.agent.message.proto.v3.report.keyword;
 
 message Message {
     optional string keyword = 1;
+    optional string context = 2;
 }
