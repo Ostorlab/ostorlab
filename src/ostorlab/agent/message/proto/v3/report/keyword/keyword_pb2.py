@@ -24,7 +24,7 @@ _sym_db = _symbol_database.Default()
 
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n<ostorlab/agent/message/proto/v3/report/keyword/keyword.proto\x12.ostorlab.agent.message.proto.v3.report.keyword\"\x1a\n\x07Message\x12\x0f\n\x07keyword\x18\x01 \x01(\t')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n<ostorlab/agent/message/proto/v3/report/keyword/keyword.proto\x12.ostorlab.agent.message.proto.v3.report.keyword\"+\n\x07Message\x12\x0f\n\x07keyword\x18\x01 \x01(\t\x12\x0f\n\x07\x63ontext\x18\x02 \x01(\t')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -32,5 +32,5 @@ _builder.BuildTopDescriptorsAndMessages(DESCRIPTOR, 'ostorlab.agent.message.prot
 if not _descriptor._USE_C_DESCRIPTORS:
   DESCRIPTOR._loaded_options = None
   _globals['_MESSAGE']._serialized_start=112
-  _globals['_MESSAGE']._serialized_end=138
+  _globals['_MESSAGE']._serialized_end=155
 # @@protoc_insertion_point(module_scope)
