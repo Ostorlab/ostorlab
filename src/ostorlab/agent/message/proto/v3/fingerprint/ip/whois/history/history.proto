@@ -1,0 +1,32 @@
+syntax = "proto2";
+
+package ostorlab.agent.message.proto.v3.fingerprint.ip.whois.history;
+
+message Network {
+  optional string cidr = 1;           // like "185.15.59.0/24", several joined by ", "
+  optional string name = 2;
+  optional string handle = 3;
+  optional string parent_handle = 4;
+}
+
+// The WHOIS values of the address in force from `collected_at` until the next record.
+message Record {
+  optional string collected_at = 1;   // ISO 8601 UTC
+  optional int64 asn_number = 2;
+  optional string asn_description = 3;  // "NAME - Holder, CC"
+  optional string asn_registry = 4;     // arin, ripencc, apnic, lacnic, afrinic
+  optional string asn_country_code = 5;
+  optional string asn_date = 6;         // YYYY-MM-DD
+  optional string asn_cidr = 7;         // the announced prefix
+  optional Network network = 8;
+}
+
+// The past WHOIS values of an IP address.
+message Message {
+  optional string host = 1;           // the IP address
+  optional int32 version = 2;         // 4 or 6
+  repeated Record records = 3;        // oldest first
+  optional bool complete = 4;         // every source was read in full
+  optional string period_from = 5;    // ISO 8601 UTC; absent: from the beginning
+  optional string period_to = 6;      // ISO 8601 UTC; absent: no period is claimed
+}
