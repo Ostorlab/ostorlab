@@ -1,0 +1,15 @@
+syntax = "proto2";
+
+import "ostorlab/agent/message/proto/v3/asset/ip/v4/v4.proto";
+import "ostorlab/agent/message/proto/v3/asset/ip/v6/v6.proto";
+
+package ostorlab.agent.message.proto.v3.history.request.ip_whois;
+
+// The WHOIS history of an IP address to read.
+message Message {
+  oneof asset {
+    ostorlab.agent.message.proto.v3.asset.ip.v4.Message ipv4 = 1;
+    ostorlab.agent.message.proto.v3.asset.ip.v6.Message ipv6 = 2;
+  }
+  optional string start = 3;  // ISO 8601 UTC; unset: the whole history
+}
