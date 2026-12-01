@@ -25,8 +25,6 @@ logger = logging.getLogger(__name__)
 
 MQ_IMAGE = "rabbitmq:3.9-management"
 MQ_MEMORY_RESERVATION = 10 * 1024**3
-# RabbitMQ's own memory watermark is a soft threshold: a flood of queued messages still grew it to over 20 GiB until the
-# host ran out of memory. The hard limit makes Docker kill and restart RabbitMQ alone instead.
 MQ_MEMORY_LIMIT = MQ_MEMORY_RESERVATION
 MQ_READINESS_COMMAND = ["rabbitmq-diagnostics", "-q", "check_port_connectivity"]
 MQ_READINESS_ATTEMPTS = 60
