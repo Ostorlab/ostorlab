@@ -1,0 +1,8 @@
+syntax = "proto2";
+
+package ostorlab.agent.message.proto.v3.request.cve.deep_dive;
+
+message Message {
+    optional string cve_id = 1;
+    optional string language = 2;
+}

@@ -11,6 +11,7 @@ from ostorlab.agent.message.proto.v3.fingerprint.domain_name.service.x509 import
     x509_pb2,
 )
 from ostorlab.agent.message.proto.v3.fingerprint.file import file_pb2
+from ostorlab.agent.message.proto.v3.request.cve.deep_dive import deep_dive_pb2
 from ostorlab.agent.message.proto.v3.use.device import device_pb2
 from ostorlab.assets import android_store as android_store_asset
 from ostorlab.assets import link as link_asset
@@ -85,6 +86,40 @@ def testDeserializeRequest_withFileFingerprint_returnsCorrectObjects() -> None:
 
     assert isinstance(deserialized_object, file_pb2.Message)
     assert deserialized_object.path == "/etc/hosts"
+
+
+def testSerializeRequest_withCveDeepDive_returnsCorrectProtobufMessage() -> None:
+    """Test the cve deep dive request serialization from a dict object based on the selector."""
+    serialized = serializer.serialize(
+        "v3.request.cve.deep_dive",
+        {
+            "cve_id": "CVE-2021-44228",
+            "language": "fr",
+        },
+    )
+
+    assert isinstance(serialized, deep_dive_pb2.Message)
+    assert serialized.cve_id == "CVE-2021-44228"
+    assert serialized.language == "fr"
+
+
+def testDeserializeRequest_withCveDeepDive_returnsCorrectObjects() -> None:
+    """Test the cve deep dive request deserialization based on the selector."""
+    serialized = serializer.serialize(
+        "v3.request.cve.deep_dive",
+        {
+            "cve_id": "CVE-2021-44228",
+            "language": "fr",
+        },
+    )
+
+    deserialized_object = serializer.deserialize(
+        "v3.request.cve.deep_dive", serialized.SerializeToString()
+    )
+
+    assert isinstance(deserialized_object, deep_dive_pb2.Message)
+    assert deserialized_object.cve_id == "CVE-2021-44228"
+    assert deserialized_object.language == "fr"
 
 
 def testDeserializeRequest_withX509ChainValidation_returnsCorrectObjects() -> None:
