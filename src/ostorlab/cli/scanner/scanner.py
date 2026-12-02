@@ -282,35 +282,28 @@ def scanner(
         reporting_engine_api_key=api_key,
         api_url=api_url,
     )
-    nb_parallel_scans = parallel
-    processes = []
-
-    for _ in range(nb_parallel_scans):
-        process = multiprocessing.Process(
-            target=start_scanner,
-            args=(
-                api_key,
-                scanner_id,
-                state_reporter,
-                scanner_log_file,
-                scanner_log_level,
-                gcp_logging_credential,
-                nb_parallel_scans,
-                snapshot_settings,
-                api_url,
-                scanner_url,
-            ),
-        )
-        process.start()
-        processes.append(process)
+    process = multiprocessing.Process(
+        target=start_scanner,
+        kwargs={
+            "api_key": api_key,
+            "scanner_id": scanner_id,
+            "state_reporter": state_reporter,
+            "log_file": scanner_log_file,
+            "log_level": scanner_log_level,
+            "gcp_logging_credential": gcp_logging_credential,
+            "max_concurrent_scans": parallel,
+            "snapshot_settings": snapshot_settings,
+            "api_url": api_url,
+            "scanner_url": scanner_url,
+        },
+    )
+    process.start()
 
     if daemon is True:
         with dm.DaemonContext():
-            for process in processes:
-                process.join()
-    else:
-        for process in processes:
             process.join()
+    else:
+        process.join()
 
 
 def _load_snapshot_settings(

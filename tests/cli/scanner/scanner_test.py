@@ -166,24 +166,27 @@ def testScannerCommandInvocation_whenGcpCredentialProvided_forwardsItToProcess(
     )
 
     assert result.exit_code == 0
-    process_args = create_process_mock.call_args.kwargs["args"]
-    assert process_args[5] == '{"project_id": "test-project"}'
+    process_kwargs = create_process_mock.call_args.kwargs["kwargs"]
+    assert process_kwargs["gcp_logging_credential"] == '{"project_id": "test-project"}'
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="does not run on windows")
-def testScannerCommandInvocation_whenParallelScanNumberIsGiven_shouldCreateCorrespondingProcesses(
+def testScannerCommandInvocation_whenParallelScanNumberIsGiven_createsSingleWorkerWithThatLimit(
     mocker: plugin.MockerFixture,
 ) -> None:
-    """Ensure the correct number of scan processes are created."""
+    """A single worker enforces the limit: several workers race each other past it while starting scans."""
     create_process_mock = mocker.patch("multiprocessing.Process")
 
     runner = click_testing.CliRunner()
-    runner.invoke(
+    result = runner.invoke(
         rootcli.rootcli,
         ["scanner", "--no-daemon", "--scanner-id", "11226DS", "--parallel", "42"],
     )
 
-    assert create_process_mock.call_count == 42
+    assert result.exit_code == 0, result.output
+    assert create_process_mock.call_count == 1
+    assert create_process_mock.call_args.kwargs["kwargs"]["max_concurrent_scans"] == 42
+    create_process_mock.return_value.join.assert_called_once()
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="does not run on windows")
@@ -211,8 +214,8 @@ def testScannerCommandInvocation_whenSnapshotStorageProvided_forwardsItToProcess
     )
 
     assert result.exit_code == 0
-    process_args = create_process_mock.call_args.kwargs["args"]
-    assert process_args[7] == definitions.SnapshotSettings(
+    process_kwargs = create_process_mock.call_args.kwargs["kwargs"]
+    assert process_kwargs["snapshot_settings"] == definitions.SnapshotSettings(
         bucket="scan-snapshots", service_account=b'{"type": "service_account"}'
     )
 
@@ -230,7 +233,7 @@ def testScannerCommandInvocation_whenNoSnapshotStorage_forwardsNone(
     )
 
     assert result.exit_code == 0
-    assert create_process_mock.call_args.kwargs["args"][7] is None
+    assert create_process_mock.call_args.kwargs["kwargs"]["snapshot_settings"] is None
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="does not run on windows")
@@ -347,9 +350,9 @@ def testScannerCommandInvocation_whenPersistLogsIsProvided_passesLogFileToWorker
 
     assert result.exit_code == 0
     assert create_scan_process_mock.call_count == 1
-    _, _, _, scanner_log_file, scanner_log_level, _, _, _, _, _ = (
-        create_scan_process_mock.call_args.kwargs["args"]
-    )
+    process_kwargs = create_scan_process_mock.call_args.kwargs["kwargs"]
+    scanner_log_file = process_kwargs["log_file"]
+    scanner_log_level = process_kwargs["log_level"]
     assert scanner_log_file == str(log_file)
     assert scanner_log_level == logging.INFO
 
@@ -385,9 +388,9 @@ def testScannerCommandInvocation_whenLogLevelIsProvided_passesLogLevelToWorker(
 
     assert result.exit_code == 0
     assert create_scan_process_mock.call_count == 1
-    _, _, _, scanner_log_file, scanner_log_level, _, _, _, _, _ = (
-        create_scan_process_mock.call_args.kwargs["args"]
-    )
+    process_kwargs = create_scan_process_mock.call_args.kwargs["kwargs"]
+    scanner_log_file = process_kwargs["log_file"]
+    scanner_log_level = process_kwargs["log_level"]
     assert scanner_log_file == str(log_file)
     assert scanner_log_level == logging.DEBUG
 
@@ -505,10 +508,10 @@ def testScannerCommandInvocation_whenEndpointUrlsProvided_forwardsThemToReporter
         state_reporter_mock.call_args.kwargs["api_url"]
         == "https://re.example.com/apis/graphql"
     )
-    process_args = create_process_mock.call_args.kwargs["args"]
-    assert process_args[-2:] == (
-        "https://re.example.com/apis/graphql",
-        "https://se.example.com/orchestrator/graphql",
+    process_kwargs = create_process_mock.call_args.kwargs["kwargs"]
+    assert process_kwargs["api_url"] == "https://re.example.com/apis/graphql"
+    assert (
+        process_kwargs["scanner_url"] == "https://se.example.com/orchestrator/graphql"
     )
 
 
@@ -570,7 +573,7 @@ def _run_scanner_command_with_runner(
     """Invoke the scanner command with the RE API runner mocked.
 
     Returns the CLI result and the ``multiprocessing.Process`` mock so callers can assert the
-    logging credential forwarded to the scan workers (``args`` index 5).
+    logging credential forwarded to the scan worker (``gcp_logging_credential`` keyword).
     """
     mocker.patch.object(scanner_cli, "_configure_file_logging")
     mocker.patch(
@@ -599,7 +602,9 @@ def _run_scanner_command_with_runner(
 
 def _forwarded_logging_credential(process_mock: plugin.MockType) -> Optional[str]:
     """The gcp_logging_credential forwarded to the scan worker process."""
-    return cast(Optional[str], process_mock.call_args.kwargs["args"][5])
+    return cast(
+        Optional[str], process_mock.call_args.kwargs["kwargs"]["gcp_logging_credential"]
+    )
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="does not run on windows")
