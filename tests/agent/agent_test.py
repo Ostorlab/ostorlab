@@ -4,6 +4,7 @@ import asyncio
 import base64
 import collections.abc
 import datetime
+import functools
 import json
 import logging
 import multiprocessing as mp
@@ -1359,7 +1360,8 @@ def testAgentRun_whenHealthcheckStarts_idleEndpointAnswersFromTheMqActivity(
 def testAgentRun_whenAgentHasNoInNorOutSelectors_startsWithoutConnectingToTheMq(
     mocker: plugin.MockerFixture,
 ) -> None:
-    """An agent that neither listens nor emits, like the stop scan agent, starts even when the MQ is down."""
+    """An agent that neither listens nor emits starts even when the MQ is down."""
+    asyncio.set_event_loop(asyncio.new_event_loop())
     mq_init_mock = mocker.patch(
         "ostorlab.agent.mixins.agent_mq_mixin.AgentMQMixin.mq_init",
         new_callable=mocker.AsyncMock,
@@ -1369,15 +1371,8 @@ def testAgentRun_whenAgentHasNoInNorOutSelectors_startsWithoutConnectingToTheMq(
         "ostorlab.agent.mixins.agent_mq_mixin.AgentMQMixin.mq_run",
         new_callable=mocker.AsyncMock,
     )
-    started: list[bool] = []
-
-    class TestAgent(agent.Agent):
-        """Agent that records its start."""
-
-        def start(self) -> None:
-            started.append(True)
-
-    test_agent = TestAgent(
+    start_mock = mocker.patch("ostorlab.agent.agent.Agent.start")
+    test_agent = agent.Agent(
         agent_definitions.AgentDefinition(
             name="no_selector_agent", in_selectors=[], out_selectors=[]
         ),
@@ -1395,7 +1390,7 @@ def testAgentRun_whenAgentHasNoInNorOutSelectors_startsWithoutConnectingToTheMq(
     finally:
         test_agent.stop_healthcheck()
 
-    assert started == [True]
+    start_mock.assert_called_once()
     mq_init_mock.assert_not_called()
     mq_run_mock.assert_not_called()
 
@@ -1404,29 +1399,23 @@ def testAgentRun_whenAgentHasInSelectors_declaresItsQueueBeforeStarting(
     mocker: plugin.MockerFixture,
 ) -> None:
     """An agent that listens to selectors declares its queue, then consumes it."""
-    # run() closes the loop of the agent when it ends: give this agent a loop of its own.
-    asyncio.set_event_loop(asyncio.new_event_loop())
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
     mq_init_mock = mocker.patch(
         "ostorlab.agent.mixins.agent_mq_mixin.AgentMQMixin.mq_init",
         new_callable=mocker.AsyncMock,
     )
-    # Consuming the queue keeps the loop running forever: stop it right after.
     mq_run_mock = mocker.patch(
         "ostorlab.agent.mixins.agent_mq_mixin.AgentMQMixin.mq_run",
         new_callable=mocker.AsyncMock,
-        side_effect=lambda: asyncio.get_running_loop().call_later(
-            0.1, asyncio.get_running_loop().stop
-        ),
+        side_effect=functools.partial(loop.call_later, 0.1, loop.stop),
     )
-    queue_declared_at_start: list[bool] = []
-
-    class TestAgent(agent.Agent):
-        """Agent that records whether its queue was declared when it starts."""
-
-        def start(self) -> None:
-            queue_declared_at_start.append(mq_init_mock.await_count == 1)
-
-    test_agent = TestAgent(
+    start_mock = mocker.patch("ostorlab.agent.agent.Agent.start")
+    calls = mocker.MagicMock()
+    calls.attach_mock(mq_init_mock, "mq_init")
+    calls.attach_mock(start_mock, "start")
+    calls.attach_mock(mq_run_mock, "mq_run")
+    test_agent = agent.Agent(
         agent_definitions.AgentDefinition(
             name="selector_agent", in_selectors=["v3.healthcheck.ping"]
         ),
@@ -1438,13 +1427,13 @@ def testAgentRun_whenAgentHasInSelectors_declaresItsQueueBeforeStarting(
             healthcheck_port=5309,
         ),
     )
+
     try:
         test_agent.run()
     finally:
         test_agent.stop_healthcheck()
 
-    assert queue_declared_at_start == [True]
-    mq_run_mock.assert_awaited_once()
+    assert [call[0] for call in calls.mock_calls] == ["mq_init", "start", "mq_run"]
 
 
 def testAgentRun_whenAgentHasOnlyOutSelectors_declaresItsQueueWithoutConsumingIt(
@@ -1460,15 +1449,12 @@ def testAgentRun_whenAgentHasOnlyOutSelectors_declaresItsQueueWithoutConsumingIt
         "ostorlab.agent.mixins.agent_mq_mixin.AgentMQMixin.mq_run",
         new_callable=mocker.AsyncMock,
     )
-    queue_declared_at_start: list[bool] = []
-
-    class TestAgent(agent.Agent):
-        """Agent that records whether its queue was declared when it starts."""
-
-        def start(self) -> None:
-            queue_declared_at_start.append(mq_init_mock.await_count == 1)
-
-    test_agent = TestAgent(
+    start_mock = mocker.patch("ostorlab.agent.agent.Agent.start")
+    calls = mocker.MagicMock()
+    calls.attach_mock(mq_init_mock, "mq_init")
+    calls.attach_mock(start_mock, "start")
+    calls.attach_mock(mq_run_mock, "mq_run")
+    test_agent = agent.Agent(
         agent_definitions.AgentDefinition(
             name="emitter_agent", in_selectors=[], out_selectors=["v3.asset.ip"]
         ),
@@ -1486,5 +1472,4 @@ def testAgentRun_whenAgentHasOnlyOutSelectors_declaresItsQueueWithoutConsumingIt
     finally:
         test_agent.stop_healthcheck()
 
-    assert queue_declared_at_start == [True]
-    mq_run_mock.assert_not_called()
+    assert [call[0] for call in calls.mock_calls] == ["mq_init", "start"]
