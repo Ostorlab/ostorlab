@@ -1,8 +1,10 @@
 """Agent class unit tests."""
 
+import asyncio
 import base64
 import collections.abc
 import datetime
+import functools
 import json
 import logging
 import multiprocessing as mp
@@ -1353,3 +1355,115 @@ def testAgentRun_whenHealthcheckStarts_idleEndpointAnswersFromTheMqActivity(
         test_agent.stop_healthcheck()
 
     assert answers == [(200, b"1")]
+
+
+def testAgentRun_whenAgentHasNoInNorOutSelectors_startsWithoutConnectingToTheMq(
+    mocker: plugin.MockerFixture,
+) -> None:
+    """An agent that neither listens nor emits runs even when the MQ is down: it never connects to it."""
+    asyncio.set_event_loop(asyncio.new_event_loop())
+    mq_init_mock = mocker.patch(
+        "ostorlab.agent.mixins.agent_mq_mixin.AgentMQMixin.mq_init",
+        new_callable=mocker.AsyncMock,
+        side_effect=ConnectionError("MQ is down"),
+    )
+    mq_run_mock = mocker.patch(
+        "ostorlab.agent.mixins.agent_mq_mixin.AgentMQMixin.mq_run",
+        new_callable=mocker.AsyncMock,
+    )
+    test_agent = agent.Agent(
+        agent_definitions.AgentDefinition(
+            name="no_selector_agent", in_selectors=[], out_selectors=[]
+        ),
+        runtime_definitions.AgentSettings(
+            key="agent/ostorlab/no_selector_agent",
+            bus_url="amqp://guest:guest@localhost:5672/",
+            bus_exchange_topic="ostorlab_test",
+            healthcheck_host="127.0.1.21",
+            healthcheck_port=5308,
+        ),
+    )
+
+    try:
+        test_agent.run()
+    finally:
+        test_agent.stop_healthcheck()
+
+    mq_init_mock.assert_not_called()
+    mq_run_mock.assert_not_called()
+
+
+def testAgentRun_whenAgentHasInSelectors_declaresItsQueueThenConsumesIt(
+    mocker: plugin.MockerFixture,
+) -> None:
+    """An agent that listens to selectors declares its queue, then consumes it."""
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+    mq_init_mock = mocker.patch(
+        "ostorlab.agent.mixins.agent_mq_mixin.AgentMQMixin.mq_init",
+        new_callable=mocker.AsyncMock,
+    )
+    mq_run_mock = mocker.patch(
+        "ostorlab.agent.mixins.agent_mq_mixin.AgentMQMixin.mq_run",
+        new_callable=mocker.AsyncMock,
+        side_effect=functools.partial(loop.call_later, 0.1, loop.stop),
+    )
+    calls = mocker.MagicMock()
+    calls.attach_mock(mq_init_mock, "mq_init")
+    calls.attach_mock(mq_run_mock, "mq_run")
+    test_agent = agent.Agent(
+        agent_definitions.AgentDefinition(
+            name="selector_agent", in_selectors=["v3.healthcheck.ping"]
+        ),
+        runtime_definitions.AgentSettings(
+            key="agent/ostorlab/selector_agent",
+            bus_url="amqp://guest:guest@localhost:5672/",
+            bus_exchange_topic="ostorlab_test",
+            healthcheck_host="127.0.1.22",
+            healthcheck_port=5309,
+        ),
+    )
+
+    try:
+        test_agent.run()
+    finally:
+        test_agent.stop_healthcheck()
+
+    assert [call[0] for call in calls.mock_calls] == ["mq_init", "mq_run"]
+
+
+def testAgentRun_whenAgentHasOnlyOutSelectors_declaresItsQueueWithoutConsumingIt(
+    mocker: plugin.MockerFixture,
+) -> None:
+    """An agent that only emits declares its queue, so it fails when the MQ is down, and does not consume it."""
+    asyncio.set_event_loop(asyncio.new_event_loop())
+    mq_init_mock = mocker.patch(
+        "ostorlab.agent.mixins.agent_mq_mixin.AgentMQMixin.mq_init",
+        new_callable=mocker.AsyncMock,
+    )
+    mq_run_mock = mocker.patch(
+        "ostorlab.agent.mixins.agent_mq_mixin.AgentMQMixin.mq_run",
+        new_callable=mocker.AsyncMock,
+    )
+    calls = mocker.MagicMock()
+    calls.attach_mock(mq_init_mock, "mq_init")
+    calls.attach_mock(mq_run_mock, "mq_run")
+    test_agent = agent.Agent(
+        agent_definitions.AgentDefinition(
+            name="emitter_agent", in_selectors=[], out_selectors=["v3.asset.ip"]
+        ),
+        runtime_definitions.AgentSettings(
+            key="agent/ostorlab/emitter_agent",
+            bus_url="amqp://guest:guest@localhost:5672/",
+            bus_exchange_topic="ostorlab_test",
+            healthcheck_host="127.0.1.23",
+            healthcheck_port=5310,
+        ),
+    )
+
+    try:
+        test_agent.run()
+    finally:
+        test_agent.stop_healthcheck()
+
+    assert [call[0] for call in calls.mock_calls] == ["mq_init"]

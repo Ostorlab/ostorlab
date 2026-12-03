@@ -207,11 +207,17 @@ class AgentMixin(
         """Starts running the agent.
 
         Connects to the agent bus, start health check and start listening to new messages.
+        An agent without in and out selectors starts even when the MQ is down or unhealthy.
         """
         self.add_healthcheck(self.is_healthy)
         self.set_idle_check(self.is_idle)
         self.start_healthcheck()
-        self._loop.run_until_complete(self.mq_init())
+        listens_to_messages = (
+            self.in_selectors is not None and len(self.in_selectors) > 0
+        )
+        emits_messages = self.out_selectors is not None and len(self.out_selectors) > 0
+        if listens_to_messages is True or emits_messages is True:
+            self._loop.run_until_complete(self.mq_init())
         logger.debug("calling start method")
         # This is call in a thread to avoid blocking calls from affecting the MQ heartbeat running on the main thread.
         t = threading.Thread(target=self.start)
@@ -219,7 +225,7 @@ class AgentMixin(
         t.join()
         logger.debug("calling start method done")
         try:
-            if self.in_selectors is not None and len(self.in_selectors) > 0:
+            if listens_to_messages is True:
                 logger.debug("starting mq run")
                 self._loop.run_until_complete(self.mq_run())
                 self._loop.run_forever()
