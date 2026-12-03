@@ -666,6 +666,7 @@ def testHandleMessages_whenAutoUpdateAndScansAreRunning_doesNotUpdate(
         handler.handle_messages(runner=mocker.MagicMock())
 
     get_update_mock.assert_not_called()
+    docker_client.services.list.assert_called_once()
 
 
 def testHandleMessages_whenAutoUpdateIsDisabled_doesNotUpdate(

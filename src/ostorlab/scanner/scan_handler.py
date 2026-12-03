@@ -91,13 +91,13 @@ class ScanHandler:
         logger.info("Starting main API polling loop.")
 
         while True:
+            running_universes = self._count_running_universes()
             if (
                 self._auto_update is True
                 and time.monotonic() >= self._next_update_check
             ):
-                self._update_if_idle()
+                self._update_if_idle(running_universes=running_universes)
 
-            running_universes = self._count_running_universes()
             if running_universes > self._max_concurrent_scans:
                 logger.error(
                     "Host is running %s universe(s) over a limit of %s. Sleeping...",
@@ -139,9 +139,8 @@ class ScanHandler:
                 logger.warning("Trigger failed and rolled back. Sleeping...")
                 time.sleep(WAIT_CHECK_MESSAGES.seconds)
 
-    def _update_if_idle(self) -> None:
+    def _update_if_idle(self, running_universes: int) -> None:
         """Update oxo and restart on the new version, only while no scan runs on the host."""
-        running_universes = self._count_running_universes()
         if running_universes > 0:
             logger.debug(
                 "%s universe(s) running, postponing the oxo update.", running_universes
