@@ -1360,7 +1360,7 @@ def testAgentRun_whenHealthcheckStarts_idleEndpointAnswersFromTheMqActivity(
 def testAgentRun_whenAgentHasNoInNorOutSelectors_startsWithoutConnectingToTheMq(
     mocker: plugin.MockerFixture,
 ) -> None:
-    """An agent that neither listens nor emits starts even when the MQ is down."""
+    """An agent that neither listens nor emits runs even when the MQ is down: it never connects to it."""
     asyncio.set_event_loop(asyncio.new_event_loop())
     mq_init_mock = mocker.patch(
         "ostorlab.agent.mixins.agent_mq_mixin.AgentMQMixin.mq_init",
@@ -1371,7 +1371,6 @@ def testAgentRun_whenAgentHasNoInNorOutSelectors_startsWithoutConnectingToTheMq(
         "ostorlab.agent.mixins.agent_mq_mixin.AgentMQMixin.mq_run",
         new_callable=mocker.AsyncMock,
     )
-    start_mock = mocker.patch("ostorlab.agent.agent.Agent.start")
     test_agent = agent.Agent(
         agent_definitions.AgentDefinition(
             name="no_selector_agent", in_selectors=[], out_selectors=[]
@@ -1390,12 +1389,11 @@ def testAgentRun_whenAgentHasNoInNorOutSelectors_startsWithoutConnectingToTheMq(
     finally:
         test_agent.stop_healthcheck()
 
-    start_mock.assert_called_once()
     mq_init_mock.assert_not_called()
     mq_run_mock.assert_not_called()
 
 
-def testAgentRun_whenAgentHasInSelectors_declaresItsQueueBeforeStarting(
+def testAgentRun_whenAgentHasInSelectors_declaresItsQueueThenConsumesIt(
     mocker: plugin.MockerFixture,
 ) -> None:
     """An agent that listens to selectors declares its queue, then consumes it."""
@@ -1410,10 +1408,8 @@ def testAgentRun_whenAgentHasInSelectors_declaresItsQueueBeforeStarting(
         new_callable=mocker.AsyncMock,
         side_effect=functools.partial(loop.call_later, 0.1, loop.stop),
     )
-    start_mock = mocker.patch("ostorlab.agent.agent.Agent.start")
     calls = mocker.MagicMock()
     calls.attach_mock(mq_init_mock, "mq_init")
-    calls.attach_mock(start_mock, "start")
     calls.attach_mock(mq_run_mock, "mq_run")
     test_agent = agent.Agent(
         agent_definitions.AgentDefinition(
@@ -1433,13 +1429,13 @@ def testAgentRun_whenAgentHasInSelectors_declaresItsQueueBeforeStarting(
     finally:
         test_agent.stop_healthcheck()
 
-    assert [call[0] for call in calls.mock_calls] == ["mq_init", "start", "mq_run"]
+    assert [call[0] for call in calls.mock_calls] == ["mq_init", "mq_run"]
 
 
 def testAgentRun_whenAgentHasOnlyOutSelectors_declaresItsQueueWithoutConsumingIt(
     mocker: plugin.MockerFixture,
 ) -> None:
-    """An agent that only emits connects to the MQ before starting, so it fails when the MQ is down."""
+    """An agent that only emits declares its queue, so it fails when the MQ is down, and does not consume it."""
     asyncio.set_event_loop(asyncio.new_event_loop())
     mq_init_mock = mocker.patch(
         "ostorlab.agent.mixins.agent_mq_mixin.AgentMQMixin.mq_init",
@@ -1449,10 +1445,8 @@ def testAgentRun_whenAgentHasOnlyOutSelectors_declaresItsQueueWithoutConsumingIt
         "ostorlab.agent.mixins.agent_mq_mixin.AgentMQMixin.mq_run",
         new_callable=mocker.AsyncMock,
     )
-    start_mock = mocker.patch("ostorlab.agent.agent.Agent.start")
     calls = mocker.MagicMock()
     calls.attach_mock(mq_init_mock, "mq_init")
-    calls.attach_mock(start_mock, "start")
     calls.attach_mock(mq_run_mock, "mq_run")
     test_agent = agent.Agent(
         agent_definitions.AgentDefinition(
@@ -1472,4 +1466,4 @@ def testAgentRun_whenAgentHasOnlyOutSelectors_declaresItsQueueWithoutConsumingIt
     finally:
         test_agent.stop_healthcheck()
 
-    assert [call[0] for call in calls.mock_calls] == ["mq_init", "start"]
+    assert [call[0] for call in calls.mock_calls] == ["mq_init"]
