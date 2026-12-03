@@ -9,6 +9,7 @@ from typing import cast
 
 import click
 
+from ostorlab.apis import scan_create as scan_create_api
 from ostorlab.apis import source_code_scan_create as source_code_scan_create_api
 from ostorlab.apis.runners import authenticated_runner
 from ostorlab.apis.runners import runner as base_runner
@@ -63,6 +64,18 @@ def _resolve_repository(
     )
 
 
+def _get_scan_source(ctx: click.core.Context) -> scan_create_api.ScanSource | None:
+    source = ctx.obj["source"]
+    if source is None:
+        return None
+    return scan_create_api.ScanSource(
+        source=source,
+        repository=ctx.obj["repository"],
+        pr_number=ctx.obj["pr_number"],
+        branch=ctx.obj["branch"],
+    )
+
+
 @run.run.command(name="repository")
 @click.option(
     "--full-name",
@@ -98,6 +111,7 @@ def repository(
                 title=title,
                 commit_hash=commit,
                 branch_name=branch,
+                scan_source=_get_scan_source(ctx),
             )
         )
         scan_id = cast(

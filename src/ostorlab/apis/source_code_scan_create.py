@@ -8,6 +8,7 @@ import dataclasses
 import json
 
 from ostorlab.apis import request
+from ostorlab.apis import scan_create
 
 REPOSITORIES_PAGE_SIZE = 100
 
@@ -87,12 +88,14 @@ class CreateSourceCodeScanAPIRequest(request.APIRequest):
         title: str | None = None,
         commit_hash: str | None = None,
         branch_name: str | None = None,
+        scan_source: scan_create.ScanSource | None = None,
     ) -> None:
         self._repository = repository
         self._scan_profile = scan_profile
         self._title = title
         self._commit_hash = commit_hash
         self._branch_name = branch_name
+        self._scan_source = scan_source
 
     @property
     def query(self) -> str:
@@ -101,9 +104,19 @@ class CreateSourceCodeScanAPIRequest(request.APIRequest):
         Returns:
             The query to create a source code scan.
         """
-        return """
+        if self._scan_source is None:
+            return """
 mutation SourceCodeScan($repository: RepositoryInputType!, $scanProfile: String, $title: String, $commitHash: String, $branchName: String) {
   createSourceCodeScan(repository: $repository, scanProfile: $scanProfile, title: $title, commitHash: $commitHash, branchName: $branchName) {
+    scan {
+      id
+    }
+  }
+}
+        """
+        return """
+mutation SourceCodeScan($repository: RepositoryInputType!, $scanProfile: String, $title: String, $commitHash: String, $branchName: String, $scanSource: ScanSourceInputType) {
+  createSourceCodeScan(repository: $repository, scanProfile: $scanProfile, title: $title, commitHash: $commitHash, branchName: $branchName, scanSource: $scanSource) {
     scan {
       id
     }
@@ -118,22 +131,25 @@ mutation SourceCodeScan($repository: RepositoryInputType!, $scanProfile: String,
         Returns:
             The query and variables to create the source code scan.
         """
-        return {
-            "query": self.query,
-            "variables": json.dumps(
-                {
-                    "repository": {
-                        "id": self._repository.id,
-                        "fullName": self._repository.full_name,
-                        "private": self._repository.private,
-                        "defaultBranch": self._repository.default_branch,
-                        "url": self._repository.url,
-                        "provider": self._repository.provider,
-                    },
-                    "scanProfile": self._scan_profile,
-                    "title": self._title,
-                    "commitHash": self._commit_hash,
-                    "branchName": self._branch_name,
-                }
-            ),
+        variables: dict[str, object] = {
+            "repository": {
+                "id": self._repository.id,
+                "fullName": self._repository.full_name,
+                "private": self._repository.private,
+                "defaultBranch": self._repository.default_branch,
+                "url": self._repository.url,
+                "provider": self._repository.provider,
+            },
+            "scanProfile": self._scan_profile,
+            "title": self._title,
+            "commitHash": self._commit_hash,
+            "branchName": self._branch_name,
         }
+        if self._scan_source is not None:
+            variables["scanSource"] = {
+                "source": self._scan_source.source,
+                "repository": self._scan_source.repository,
+                "prNumber": self._scan_source.pr_number,
+                "branch": self._scan_source.branch,
+            }
+        return {"query": self.query, "variables": json.dumps(variables)}
