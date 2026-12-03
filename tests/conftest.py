@@ -1,5 +1,6 @@
 """Definitions of the fixtures that will be shared among multiple tests."""
 
+import collections
 import collections.abc
 import datetime
 import io
@@ -1760,3 +1761,18 @@ def scan_run_cli_runner(mocker: plugin.MockerFixture) -> testing.CliRunner:
     mocker.patch("ostorlab.runtimes.local.LocalRuntime.__init__", return_value=None)
     mocker.patch("ostorlab.runtimes.local.LocalRuntime.can_run", return_value=True)
     return testing.CliRunner()
+
+
+@pytest.fixture
+def installed_version(mocker: plugin.MockerFixture) -> None:
+    """Pin the installed ostorlab version (oxo tool)."""
+    mocker.patch("ostorlab.auto_updater.metadata.version", return_value="2.25.15")
+
+
+@pytest.fixture
+def python_312(mocker: plugin.MockerFixture) -> None:
+    """Pin the running Python version to 3.12."""
+    version_info = collections.namedtuple(
+        "version_info", ["major", "minor", "micro", "releaselevel", "serial"]
+    )
+    mocker.patch.object(sys, "version_info", version_info(3, 12, 4, "final", 0))

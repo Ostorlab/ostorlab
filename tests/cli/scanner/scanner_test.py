@@ -18,6 +18,7 @@ from google.cloud import logging as gcp_logging
 from google.cloud.logging import handlers as gcp_logging_handlers
 from pytest_mock import plugin
 
+from ostorlab import auto_updater
 from ostorlab.apis.runners import runner as api_runner
 from ostorlab.cli import rootcli
 from ostorlab.cli.scanner import scanner as scanner_cli
@@ -187,6 +188,49 @@ def testScannerCommandInvocation_whenParallelScanNumberIsGiven_createsSingleWork
     assert create_process_mock.call_count == 1
     assert create_process_mock.call_args.kwargs["kwargs"]["max_concurrent_scans"] == 42
     create_process_mock.return_value.join.assert_called_once()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="does not run on windows")
+@pytest.mark.parametrize(
+    ("flags", "auto_update"),
+    [([], False), (["--auto-update"], True), (["--no-auto-update"], False)],
+)
+def testScannerCommandInvocation_whenAutoUpdateFlagIsGiven_forwardsItToWorker(
+    mocker: plugin.MockerFixture, flags: list[str], auto_update: bool
+) -> None:
+    create_process_mock = mocker.patch("multiprocessing.Process")
+    mocker.patch.object(
+        auto_updater.AutoUpdater, "get_available_update", return_value=None
+    )
+
+    runner = click_testing.CliRunner()
+    result = runner.invoke(
+        rootcli.rootcli,
+        [*flags, "scanner", "--no-daemon", "--scanner-id", "11226DS"],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert create_process_mock.call_args.kwargs["kwargs"]["auto_update"] is auto_update
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="does not run on windows")
+def testScannerCommandInvocation_whenAutoUpdateIsSet_updatesBeforeStartingTheWorker(
+    mocker: plugin.MockerFixture,
+) -> None:
+    create_process_mock = mocker.patch("multiprocessing.Process")
+    get_update_mock = mocker.patch.object(
+        auto_updater.AutoUpdater, "get_available_update", return_value=None
+    )
+
+    runner = click_testing.CliRunner()
+    result = runner.invoke(
+        rootcli.rootcli,
+        ["--auto-update", "scanner", "--no-daemon", "--scanner-id", "11226DS"],
+    )
+
+    assert result.exit_code == 0, result.output
+    get_update_mock.assert_called_once()
+    create_process_mock.return_value.start.assert_called_once()
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="does not run on windows")
