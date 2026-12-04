@@ -430,3 +430,26 @@ def testRestart_always_reExecutesTheSameCommandWithTheSameInterpreter(
     execv_mock.assert_called_once_with(
         sys.executable, [sys.executable, "/usr/bin/oxo", "scanner", "--scanner-id=1"]
     )
+
+
+def testIsRunningInOfficialDockerImage_whenImageVariableIsNotSet_returnsFalse(
+    outside_official_docker_image: None,
+) -> None:
+    assert auto_updater.AutoUpdater().is_running_in_official_docker_image() is False
+
+
+@pytest.mark.parametrize("value", ["false", ""])
+def testIsRunningInOfficialDockerImage_whenImageVariableIsNotTrue_returnsFalse(
+    monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    monkeypatch.setenv("OXO_DOCKER_IMAGE", value)
+
+    assert auto_updater.AutoUpdater().is_running_in_official_docker_image() is False
+
+
+def testIsRunningInOfficialDockerImage_whenImageVariableIsSet_returnsTrue(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("OXO_DOCKER_IMAGE", "true")
+
+    assert auto_updater.AutoUpdater().is_running_in_official_docker_image() is True

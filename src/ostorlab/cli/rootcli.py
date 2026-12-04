@@ -36,6 +36,11 @@ def _set_loggers_level(level: int) -> None:
 def _update_and_restart() -> None:
     """Update to the latest ostorlab version (oxo tool) on PyPI and restart it."""
     updater = auto_updater.AutoUpdater()
+    if updater.is_running_in_official_docker_image() is True:
+        console.warning(
+            text="oxo runs in the ostorlab/oxo Docker image, auto update is skipped: pull the latest image instead."
+        )
+        return
     latest_version = updater.get_available_update()
     if latest_version is None:
         return

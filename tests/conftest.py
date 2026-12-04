@@ -1776,3 +1776,9 @@ def python_312(mocker: plugin.MockerFixture) -> None:
         "version_info", ["major", "minor", "micro", "releaselevel", "serial"]
     )
     mocker.patch.object(sys, "version_info", version_info(3, 12, 4, "final", 0))
+
+
+@pytest.fixture
+def outside_official_docker_image(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Run as outside the official ostorlab/oxo Docker image, whatever host runs the tests."""
+    monkeypatch.delenv("OXO_DOCKER_IMAGE", raising=False)

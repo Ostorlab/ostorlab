@@ -66,9 +66,17 @@ class ScanHandler:
         auto_update: bool = False,
     ) -> None:
         self._state_reporter = state_reporter
-        self._auto_update = auto_update
-        self._next_update_check = time.monotonic()
         self._auto_updater = auto_updater.AutoUpdater()
+        self._auto_update = auto_update
+        if (
+            auto_update is True
+            and self._auto_updater.is_running_in_official_docker_image() is True
+        ):
+            logger.warning(
+                "oxo runs in the ostorlab/oxo Docker image, auto update is disabled: pull the latest image instead."
+            )
+            self._auto_update = False
+        self._next_update_check = time.monotonic()
         self._api_url = api_url
         self._snapshot_settings = snapshot_settings
         self._scan_resource_requirements = scan_resource_requirements or {}

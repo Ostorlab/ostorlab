@@ -312,7 +312,7 @@ def testScannerCommandInvocation_whenAutoUpdateFlagIsGiven_forwardsItToScanner(
 
 @pytest.mark.skipif(sys.platform == "win32", reason="does not run on windows")
 def testScannerCommandInvocation_whenAutoUpdateIsSet_updatesBeforeStartingTheScanner(
-    mocker: plugin.MockerFixture,
+    mocker: plugin.MockerFixture, outside_official_docker_image: None
 ) -> None:
     calls = mocker.Mock()
     start_scanner_mock = mocker.patch("ostorlab.cli.scanner.scanner.start_scanner")

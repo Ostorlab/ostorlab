@@ -22,6 +22,7 @@ PACKAGE_NAME = "ostorlab"
 PYPI_PACKAGE_URL = f"https://pypi.org/pypi/{PACKAGE_NAME}/json"
 PYPI_REQUEST_TIMEOUT_SECONDS = 20.0
 PIP_INSTALL_TIMEOUT_SECONDS = 600
+OFFICIAL_DOCKER_IMAGE_ENVIRONMENT_VARIABLE = "OXO_DOCKER_IMAGE"
 
 
 class AutoUpdater:
@@ -29,6 +30,10 @@ class AutoUpdater:
 
     def __init__(self) -> None:
         self._python_version = self._get_python_version()
+
+    def is_running_in_official_docker_image(self) -> bool:
+        """Whether oxo runs in the official ostorlab/oxo Docker image"""
+        return os.environ.get(OFFICIAL_DOCKER_IMAGE_ENVIRONMENT_VARIABLE) == "true"
 
     def get_available_update(self) -> str | None:
         """Return the latest ostorlab version (oxo tool) on PyPI when it is newer than the installed one, None otherwise."""

@@ -85,7 +85,7 @@ def testRootCli_whenAutoUpdateIsNotSet_doesNotUpdate(
 
 
 def testRootCli_whenAutoUpdateFindsANewVersion_installsItAndRestartsTheCommand(
-    mocker: plugin.MockerFixture,
+    mocker: plugin.MockerFixture, outside_official_docker_image: None
 ) -> None:
     mocker.patch.object(
         auto_updater.AutoUpdater, "get_available_update", return_value="2.26.0"
@@ -105,7 +105,7 @@ def testRootCli_whenAutoUpdateFindsANewVersion_installsItAndRestartsTheCommand(
 
 
 def testRootCli_whenAutoUpdateFindsNoNewVersion_runsTheCommandWithoutRestarting(
-    mocker: plugin.MockerFixture,
+    mocker: plugin.MockerFixture, outside_official_docker_image: None
 ) -> None:
     mocker.patch.object(
         auto_updater.AutoUpdater, "get_available_update", return_value=None
@@ -123,7 +123,7 @@ def testRootCli_whenAutoUpdateFindsNoNewVersion_runsTheCommandWithoutRestarting(
 
 
 def testRootCli_whenAutoUpdateInstallFails_runsTheCommandWithoutRestarting(
-    mocker: plugin.MockerFixture,
+    mocker: plugin.MockerFixture, outside_official_docker_image: None
 ) -> None:
     mocker.patch.object(
         auto_updater.AutoUpdater, "get_available_update", return_value="2.26.0"
@@ -137,4 +137,27 @@ def testRootCli_whenAutoUpdateInstallFails_runsTheCommandWithoutRestarting(
 
     assert result.exit_code == 0, result.output
     assert "Could not update oxo to 2.26.0" in result.output
+    restart_mock.assert_not_called()
+
+
+def testRootCli_whenAutoUpdateRunsInTheOfficialDockerImage_skipsTheUpdateAndRunsTheCommand(
+    mocker: plugin.MockerFixture,
+) -> None:
+    mocker.patch.object(
+        auto_updater.AutoUpdater,
+        "is_running_in_official_docker_image",
+        return_value=True,
+    )
+    get_update_mock = mocker.patch.object(
+        auto_updater.AutoUpdater, "get_available_update"
+    )
+    restart_mock = mocker.patch.object(auto_updater.AutoUpdater, "restart")
+
+    result = click_testing.CliRunner().invoke(
+        rootcli.rootcli, ["--auto-update", "scan", "--help"]
+    )
+
+    assert result.exit_code == 0, result.output
+    assert "auto update is skipped" in result.output
+    get_update_mock.assert_not_called()
     restart_mock.assert_not_called()
