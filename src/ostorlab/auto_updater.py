@@ -214,10 +214,17 @@ class AutoUpdater:
         except metadata.PackageNotFoundError:
             return []
 
-        package_requirements = [
-            requirements.Requirement(requirement_string=requirement)
-            for requirement in distribution.requires or []
-        ]
+        try:
+            package_requirements = [
+                requirements.Requirement(requirement_string=requirement)
+                for requirement in distribution.requires or []
+            ]
+        except requirements.InvalidRequirement as e:
+            logger.warning(
+                "Could not parse the ostorlab requirements, updating without extras: %s",
+                e,
+            )
+            return []
 
         installed_extras = []
         for extra in distribution.metadata.get_all(name="Provides-Extra") or []:

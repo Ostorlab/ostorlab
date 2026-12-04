@@ -453,3 +453,28 @@ def testIsRunningInOfficialDockerImage_whenImageVariableIsSet_returnsTrue(
     monkeypatch.setenv("OXO_DOCKER_IMAGE", "true")
 
     assert auto_updater.AutoUpdater().is_running_in_official_docker_image() is True
+
+
+def testInstallVersion_whenInstalledRequirementIsInvalid_installsWithoutExtras(
+    mocker: plugin.MockerFixture,
+) -> None:
+    """A corrupted requirement in the installed metadata must not stop the update, nor the scanner running it."""
+    distribution = mocker.MagicMock()
+    distribution.requires = [
+        'python-daemon; extra == "scanner"',
+        "not a ( valid requirement",
+    ]
+    distribution.metadata.get_all.return_value = ["scanner"]
+    mocker.patch(
+        "ostorlab.auto_updater.metadata.distribution", return_value=distribution
+    )
+    mocker.patch("ostorlab.auto_updater.metadata.version", return_value="2.26.0")
+    run_mock = mocker.patch(
+        "ostorlab.auto_updater.subprocess.run",
+        return_value=subprocess.CompletedProcess(args=[], returncode=0, stderr=""),
+    )
+
+    installed = auto_updater.AutoUpdater().install_version(target_version="2.26.0")
+
+    assert installed is True
+    assert run_mock.call_args.kwargs["args"][-1] == "ostorlab==2.26.0"
