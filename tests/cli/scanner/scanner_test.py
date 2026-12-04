@@ -58,22 +58,128 @@ def _start_scanner_sync(
 
 @pytest.mark.skipif(sys.platform == "win32", reason="does not run on windows")
 def testScannerCommandInvocation_whenDaemonCommandIsProvided_runsBackground(
-    mocker: plugin.MockerFixture,
+    mocker: plugin.MockerFixture, tmp_path: pathlib.Path
 ) -> None:
-    """Run CLI with daemon command."""
+    """The scanner runs in the daemonized process, after it detached, so nothing is left waiting on it."""
+    calls = mocker.Mock()
     daemon_context_open = mocker.patch("daemon.DaemonContext.open", return_value=None)
-    mocker.patch("ostorlab.cli.scanner.scanner", return_value=None)
+    start_scanner_mock = mocker.patch("ostorlab.cli.scanner.scanner.start_scanner")
+    calls.attach_mock(daemon_context_open, "daemon_context_open")
+    calls.attach_mock(start_scanner_mock, "start_scanner")
     runner_mock = mocker.patch(_FETCH_RUNNER_TARGET)
     runner_mock.return_value.execute.return_value = {
         "data": {"scanners": {"scanners": []}}
     }
     runner = click_testing.CliRunner()
-    runner.invoke(
-        rootcli.rootcli,
-        ["--api-key", "test", "scanner", "--daemon", "--scanner-id", "11226"],
-    )
+    try:
+        runner.invoke(
+            rootcli.rootcli,
+            [
+                "--api-key",
+                "test",
+                "scanner",
+                "--daemon",
+                "--scanner-id",
+                "11226",
+                "--log-file",
+                str(tmp_path / "scanner.log"),
+            ],
+        )
+    finally:
+        _remove_scanner_file_handlers()
 
-    assert daemon_context_open.call_count == 1
+    assert [call[0] for call in calls.mock_calls] == [
+        "daemon_context_open",
+        "start_scanner",
+    ]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="does not run on windows")
+def testScannerCommandInvocation_whenDaemonCommandIsProvided_keepsTheLogFileOpenInTheDaemon(
+    mocker: plugin.MockerFixture, tmp_path: pathlib.Path
+) -> None:
+    """The log file is opened before detaching, so the daemon must keep it open for the early and later logs."""
+    daemon_context_mock = mocker.patch("daemon.DaemonContext")
+    mocker.patch("ostorlab.cli.scanner.scanner.start_scanner")
+    runner_mock = mocker.patch(_FETCH_RUNNER_TARGET)
+    runner_mock.return_value.execute.return_value = {
+        "data": {"scanners": {"scanners": []}}
+    }
+    log_file = tmp_path / "scanner.log"
+
+    try:
+        result = click_testing.CliRunner().invoke(
+            rootcli.rootcli,
+            [
+                "--api-key",
+                "test",
+                "scanner",
+                "--daemon",
+                "--scanner-id",
+                "11226",
+                "--log-file",
+                str(log_file),
+            ],
+        )
+        scanner_handler = next(
+            handler
+            for handler in logging.getLogger().handlers
+            if handler.name == scanner_cli.SCANNER_FILE_HANDLER_NAME
+        )
+        assert result.exit_code == 0, result.output
+        assert daemon_context_mock.call_args.kwargs["files_preserve"] == [
+            cast(logging.FileHandler, scanner_handler).stream
+        ]
+        assert "Persisting on-prem scanner logs" in log_file.read_text()
+    finally:
+        _remove_scanner_file_handlers()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="does not run on windows")
+def testStartScanner_whenLogFileIsAlreadyOpenAndDirectoryChanged_keepsWritingToIt(
+    mocker: plugin.MockerFixture,
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The daemon moves to the root directory after the log file is opened, so a relative path must not be resolved again."""
+    mocker.patch("ostorlab.cli.scanner.scanner.scan_handler.start_scan_loop")
+    launch_directory = tmp_path / "launch"
+    launch_directory.mkdir()
+    daemon_directory = tmp_path / "daemon"
+    daemon_directory.mkdir()
+    (daemon_directory / "logs").write_text("a file where the log directory would go")
+    _remove_scanner_file_handlers()
+
+    try:
+        monkeypatch.chdir(launch_directory)
+        scanner_cli.start_scanner(
+            api_key=None,
+            scanner_id="11226DS",
+            state_reporter=mocker.Mock(),
+            log_file="logs/scanner.log",
+        )
+        monkeypatch.chdir(daemon_directory)
+        scanner_cli.start_scanner(
+            api_key=None,
+            scanner_id="11226DS",
+            state_reporter=mocker.Mock(),
+            log_file="logs/scanner.log",
+        )
+        logging.getLogger("ostorlab").warning("written after the directory changed")
+        scanner_handlers = [
+            handler
+            for handler in logging.getLogger().handlers
+            if handler.name == scanner_cli.SCANNER_FILE_HANDLER_NAME
+        ]
+        for handler in scanner_handlers:
+            handler.flush()
+        assert len(scanner_handlers) == 1
+        assert (
+            "written after the directory changed"
+            in (launch_directory / "logs" / "scanner.log").read_text()
+        )
+    finally:
+        _remove_scanner_file_handlers()
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="does not run on windows")
@@ -81,11 +187,7 @@ def testScannerCommandInvocation_whenDaemonCommandIsDisabled_runsConnection(
     mocker: plugin.MockerFixture,
 ) -> None:
     """Run CLI with --no-daemon command."""
-    mocker.patch(
-        "ostorlab.cli.scanner.scanner.start_scanner",
-        return_value=None,
-    )
-    create_scan_process_mock = mocker.patch("multiprocessing.Process")
+    start_scanner_mock = mocker.patch("ostorlab.cli.scanner.scanner.start_scanner")
 
     runner = click_testing.CliRunner()
     runner.invoke(
@@ -93,7 +195,7 @@ def testScannerCommandInvocation_whenDaemonCommandIsDisabled_runsConnection(
         ["scanner", "--no-daemon", "--scanner-id", "11226DS"],
     )
 
-    assert create_scan_process_mock.call_count == 1
+    assert start_scanner_mock.call_count == 1
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="does not run on windows")
@@ -106,11 +208,7 @@ def testScannerCommandInvocation_whenApiKeyProvided_passesItToStateReporter(
     runner_mock.return_value.execute.return_value = {
         "data": {"scanners": {"scanners": []}}
     }
-    mocker.patch(
-        "ostorlab.cli.scanner.scanner.start_scanner",
-        return_value=None,
-    )
-    mocker.patch("multiprocessing.Process")
+    mocker.patch("ostorlab.cli.scanner.scanner.start_scanner")
     state_reporter_mock = mocker.patch(
         "ostorlab.cli.scanner.scanner.scanner_state_reporter.ScannerStateReporter"
     )
@@ -139,12 +237,12 @@ def testScannerCommandInvocation_whenApiKeyProvided_passesItToStateReporter(
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="does not run on windows")
-def testScannerCommandInvocation_whenGcpCredentialProvided_forwardsItToProcess(
+def testScannerCommandInvocation_whenGcpCredentialProvided_forwardsItToScanner(
     mocker: plugin.MockerFixture,
 ) -> None:
-    """Forward GCP logging credentials to every scanner process."""
+    """Forward GCP logging credentials to the scanner."""
     mocker.patch.object(scanner_cli, "_configure_file_logging")
-    create_process_mock = mocker.patch("multiprocessing.Process")
+    start_scanner_mock = mocker.patch("ostorlab.cli.scanner.scanner.start_scanner")
     mocker.patch(
         "ostorlab.cli.rootcli.open",
         mocker.mock_open(read_data='{"project_id": "test-project"}'),
@@ -166,16 +264,16 @@ def testScannerCommandInvocation_whenGcpCredentialProvided_forwardsItToProcess(
     )
 
     assert result.exit_code == 0
-    process_kwargs = create_process_mock.call_args.kwargs["kwargs"]
-    assert process_kwargs["gcp_logging_credential"] == '{"project_id": "test-project"}'
+    scanner_kwargs = start_scanner_mock.call_args.kwargs
+    assert scanner_kwargs["gcp_logging_credential"] == '{"project_id": "test-project"}'
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="does not run on windows")
-def testScannerCommandInvocation_whenParallelScanNumberIsGiven_createsSingleWorkerWithThatLimit(
+def testScannerCommandInvocation_whenParallelScanNumberIsGiven_runsScannerWithThatLimit(
     mocker: plugin.MockerFixture,
 ) -> None:
-    """A single worker enforces the limit: several workers race each other past it while starting scans."""
-    create_process_mock = mocker.patch("multiprocessing.Process")
+    """The scanner runs once, in the command process, with the parallel scan number as its limit."""
+    start_scanner_mock = mocker.patch("ostorlab.cli.scanner.scanner.start_scanner")
 
     runner = click_testing.CliRunner()
     result = runner.invoke(
@@ -184,17 +282,16 @@ def testScannerCommandInvocation_whenParallelScanNumberIsGiven_createsSingleWork
     )
 
     assert result.exit_code == 0, result.output
-    assert create_process_mock.call_count == 1
-    assert create_process_mock.call_args.kwargs["kwargs"]["max_concurrent_scans"] == 42
-    create_process_mock.return_value.join.assert_called_once()
+    assert start_scanner_mock.call_count == 1
+    assert start_scanner_mock.call_args.kwargs["max_concurrent_scans"] == 42
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="does not run on windows")
-def testScannerCommandInvocation_whenSnapshotStorageProvided_forwardsItToProcess(
+def testScannerCommandInvocation_whenSnapshotStorageProvided_forwardsItToScanner(
     mocker: plugin.MockerFixture, tmp_path: pathlib.Path
 ) -> None:
-    """The snapshot bucket and service account key reach every scanner process."""
-    create_process_mock = mocker.patch("multiprocessing.Process")
+    """The snapshot bucket and service account key reach the scanner."""
+    start_scanner_mock = mocker.patch("ostorlab.cli.scanner.scanner.start_scanner")
     service_account_file = tmp_path / "service_account.json"
     service_account_file.write_bytes(b'{"type": "service_account"}')
 
@@ -214,8 +311,8 @@ def testScannerCommandInvocation_whenSnapshotStorageProvided_forwardsItToProcess
     )
 
     assert result.exit_code == 0
-    process_kwargs = create_process_mock.call_args.kwargs["kwargs"]
-    assert process_kwargs["snapshot_settings"] == definitions.SnapshotSettings(
+    scanner_kwargs = start_scanner_mock.call_args.kwargs
+    assert scanner_kwargs["snapshot_settings"] == definitions.SnapshotSettings(
         bucket="scan-snapshots", service_account=b'{"type": "service_account"}'
     )
 
@@ -225,7 +322,7 @@ def testScannerCommandInvocation_whenNoSnapshotStorage_forwardsNone(
     mocker: plugin.MockerFixture,
 ) -> None:
     """A scanner without snapshot storage runs scans that cannot be paused."""
-    create_process_mock = mocker.patch("multiprocessing.Process")
+    start_scanner_mock = mocker.patch("ostorlab.cli.scanner.scanner.start_scanner")
 
     runner = click_testing.CliRunner()
     result = runner.invoke(
@@ -233,7 +330,7 @@ def testScannerCommandInvocation_whenNoSnapshotStorage_forwardsNone(
     )
 
     assert result.exit_code == 0
-    assert create_process_mock.call_args.kwargs["kwargs"]["snapshot_settings"] is None
+    assert start_scanner_mock.call_args.kwargs["snapshot_settings"] is None
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="does not run on windows")
@@ -241,7 +338,7 @@ def testScannerCommandInvocation_whenOnlySnapshotBucketProvided_exitsWithError(
     mocker: plugin.MockerFixture,
 ) -> None:
     """The snapshot bucket is useless without its service account."""
-    create_process_mock = mocker.patch("multiprocessing.Process")
+    start_scanner_mock = mocker.patch("ostorlab.cli.scanner.scanner.start_scanner")
 
     runner = click_testing.CliRunner()
     result = runner.invoke(
@@ -257,7 +354,7 @@ def testScannerCommandInvocation_whenOnlySnapshotBucketProvided_exitsWithError(
     )
 
     assert result.exit_code == 2
-    assert create_process_mock.call_count == 0
+    assert start_scanner_mock.call_count == 0
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="does not run on windows")
@@ -265,7 +362,7 @@ def testScannerCommandInvocation_whenParallelScanNumberIsNegative_shouldExistAnd
     mocker: plugin.MockerFixture,
 ) -> None:
     """Ensure scanner sub-command handles the case where the number of parallel scans is negative."""
-    create_process_mock = mocker.patch("multiprocessing.Process")
+    start_scanner_mock = mocker.patch("ostorlab.cli.scanner.scanner.start_scanner")
 
     runner = click_testing.CliRunner()
     result = runner.invoke(
@@ -273,7 +370,7 @@ def testScannerCommandInvocation_whenParallelScanNumberIsNegative_shouldExistAnd
         ["scanner", "--no-daemon", "--scanner-id", "11226DS", "--parallel", "-42"],
     )
 
-    assert create_process_mock.call_count == 0
+    assert start_scanner_mock.call_count == 0
     assert result.exit_code == 2
     assert (
         "Invalid value for '--parallel': -42 is not in the range x>=1" in result.output
@@ -322,13 +419,13 @@ def testConfigureFileLogging_whenDebugLevelIsProvided_persistsDebugLogs(
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="does not run on windows")
-def testScannerCommandInvocation_whenPersistLogsIsProvided_passesLogFileToWorker(
+def testScannerCommandInvocation_whenPersistLogsIsProvided_passesLogFileToScanner(
     mocker: plugin.MockerFixture,
     tmp_path: pathlib.Path,
 ) -> None:
-    """Ensure persisted log file path is passed to scanner workers."""
+    """Ensure persisted log file path is passed to the scanner."""
     _remove_scanner_file_handlers()
-    create_scan_process_mock = mocker.patch("multiprocessing.Process")
+    start_scanner_mock = mocker.patch("ostorlab.cli.scanner.scanner.start_scanner")
     log_file = tmp_path / "scanner.log"
 
     runner = click_testing.CliRunner()
@@ -349,22 +446,22 @@ def testScannerCommandInvocation_whenPersistLogsIsProvided_passesLogFileToWorker
         _remove_scanner_file_handlers()
 
     assert result.exit_code == 0
-    assert create_scan_process_mock.call_count == 1
-    process_kwargs = create_scan_process_mock.call_args.kwargs["kwargs"]
-    scanner_log_file = process_kwargs["log_file"]
-    scanner_log_level = process_kwargs["log_level"]
+    assert start_scanner_mock.call_count == 1
+    scanner_kwargs = start_scanner_mock.call_args.kwargs
+    scanner_log_file = scanner_kwargs["log_file"]
+    scanner_log_level = scanner_kwargs["log_level"]
     assert scanner_log_file == str(log_file)
     assert scanner_log_level == logging.INFO
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="does not run on windows")
-def testScannerCommandInvocation_whenLogLevelIsProvided_passesLogLevelToWorker(
+def testScannerCommandInvocation_whenLogLevelIsProvided_passesLogLevelToScanner(
     mocker: plugin.MockerFixture,
     tmp_path: pathlib.Path,
 ) -> None:
     """Ensure persisted scanner logs use the requested verbosity."""
     _remove_scanner_file_handlers()
-    create_scan_process_mock = mocker.patch("multiprocessing.Process")
+    start_scanner_mock = mocker.patch("ostorlab.cli.scanner.scanner.start_scanner")
     log_file = tmp_path / "scanner.log"
 
     runner = click_testing.CliRunner()
@@ -387,19 +484,19 @@ def testScannerCommandInvocation_whenLogLevelIsProvided_passesLogLevelToWorker(
         _remove_scanner_file_handlers()
 
     assert result.exit_code == 0
-    assert create_scan_process_mock.call_count == 1
-    process_kwargs = create_scan_process_mock.call_args.kwargs["kwargs"]
-    scanner_log_file = process_kwargs["log_file"]
-    scanner_log_level = process_kwargs["log_level"]
+    assert start_scanner_mock.call_count == 1
+    scanner_kwargs = start_scanner_mock.call_args.kwargs
+    scanner_log_file = scanner_kwargs["log_file"]
+    scanner_log_level = scanner_kwargs["log_level"]
     assert scanner_log_file == str(log_file)
     assert scanner_log_level == logging.DEBUG
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="does not run on windows")
-def testStartScanner_whenGcpCredentialProvided_setsUpLabeledCloudLoggingInWorker(
+def testStartScanner_whenGcpCredentialProvided_setsUpLabeledCloudLoggingInScanner(
     mocker: plugin.MockerFixture,
 ) -> None:
-    """The worker process must set up its own Cloud Logging handler since the parent's does not survive the fork."""
+    """The scanner must set up its own Cloud Logging handler since the root CLI's does not survive the daemon fork."""
     mocker.patch("google.oauth2.service_account.Credentials.from_service_account_info")
     client_mock = mocker.patch("google.cloud.logging.Client")
 
@@ -417,7 +514,7 @@ def testStartScanner_whenGcpCredentialProvided_setsUpLabeledCloudLoggingInWorker
 def testStartScanner_whenNoGcpCredential_doesNotSetUpCloudLogging(
     mocker: plugin.MockerFixture,
 ) -> None:
-    """No Cloud Logging setup should happen when no credential is passed down to the worker."""
+    """No Cloud Logging setup should happen when no credential is passed down to the scanner."""
     client_mock = mocker.patch("google.cloud.logging.Client")
 
     _start_scanner_sync(mocker, gcp_logging_credential=None)
@@ -449,10 +546,10 @@ def testStartScanner_whenInheritedCloudLoggingHandlerExists_removesItBeforeSetup
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="does not run on windows")
-def testStartScanner_whenGcpCredentialIsMalformed_doesNotCrashWorker(
+def testStartScanner_whenGcpCredentialIsMalformed_doesNotCrashScanner(
     mocker: plugin.MockerFixture,
 ) -> None:
-    """A bad credential must not kill the worker process before the scan loop starts."""
+    """A bad credential must not stop the scanner before the scan loop starts."""
     start_scan_loop_mock = mocker.patch(
         "ostorlab.cli.scanner.scanner.scan_handler.start_scan_loop"
     )
@@ -469,7 +566,7 @@ def testStartScanner_whenGcpCredentialIsMalformed_doesNotCrashWorker(
 
 @pytest.mark.skipif(sys.platform == "win32", reason="does not run on windows")
 def testCloudLoggingClient_always_acceptsDisablingGrpcTransport() -> None:
-    """Workers disable the fork-unsafe gRPC transport through a private parameter of the client.
+    """The scanner disables the fork-unsafe gRPC transport through a private parameter of the client.
 
     The client is mocked in the tests above, so a mock would happily accept a parameter the library no longer
     supports. Assert against the real signature instead, to fail on upgrade rather than silently dropping logs.
@@ -480,14 +577,14 @@ def testCloudLoggingClient_always_acceptsDisablingGrpcTransport() -> None:
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="does not run on windows")
-def testScannerCommandInvocation_whenEndpointUrlsProvided_forwardsThemToReporterAndProcess(
+def testScannerCommandInvocation_whenEndpointUrlsProvided_forwardsThemToReporterAndScanner(
     mocker: plugin.MockerFixture,
 ) -> None:
-    """Forward the API and scanner endpoints to the state reporter and every scanner process."""
+    """Forward the API and scanner endpoints to the state reporter and the scanner."""
     state_reporter_mock = mocker.patch(
         "ostorlab.utils.scanner_state_reporter.ScannerStateReporter"
     )
-    create_process_mock = mocker.patch("multiprocessing.Process")
+    start_scanner_mock = mocker.patch("ostorlab.cli.scanner.scanner.start_scanner")
 
     result = click_testing.CliRunner().invoke(
         rootcli.rootcli,
@@ -508,10 +605,10 @@ def testScannerCommandInvocation_whenEndpointUrlsProvided_forwardsThemToReporter
         state_reporter_mock.call_args.kwargs["api_url"]
         == "https://re.example.com/apis/graphql"
     )
-    process_kwargs = create_process_mock.call_args.kwargs["kwargs"]
-    assert process_kwargs["api_url"] == "https://re.example.com/apis/graphql"
+    scanner_kwargs = start_scanner_mock.call_args.kwargs
+    assert scanner_kwargs["api_url"] == "https://re.example.com/apis/graphql"
     assert (
-        process_kwargs["scanner_url"] == "https://se.example.com/orchestrator/graphql"
+        scanner_kwargs["scanner_url"] == "https://se.example.com/orchestrator/graphql"
     )
 
 
@@ -520,7 +617,7 @@ def testScannerCommandInvocation_whenEndpointUrlIsInvalid_exitsWithUsageError(
     mocker: plugin.MockerFixture,
 ) -> None:
     """Reject an API or scanner endpoint that is not an http or https URL."""
-    create_process_mock = mocker.patch("multiprocessing.Process")
+    start_scanner_mock = mocker.patch("ostorlab.cli.scanner.scanner.start_scanner")
 
     result = click_testing.CliRunner().invoke(
         rootcli.rootcli,
@@ -535,13 +632,13 @@ def testScannerCommandInvocation_whenEndpointUrlIsInvalid_exitsWithUsageError(
     )
 
     assert result.exit_code == 2
-    create_process_mock.assert_not_called()
+    start_scanner_mock.assert_not_called()
 
 
 def testStartScanner_whenEndpointUrlsProvided_forwardsThemToScanLoop(
     mocker: plugin.MockerFixture,
 ) -> None:
-    """The worker forwards the API and scanner endpoints to the scan loop."""
+    """start_scanner forwards the API and scanner endpoints to the scan loop."""
     mocker.patch.object(scanner_cli, "_configure_file_logging")
     mocker.patch.object(scanner_cli, "_configure_gcp_logging")
     mocker.patch("threading.Thread")
@@ -572,8 +669,8 @@ def _run_scanner_command_with_runner(
 ) -> tuple[click_testing.Result, plugin.MockType]:
     """Invoke the scanner command with the RE API runner mocked.
 
-    Returns the CLI result and the ``multiprocessing.Process`` mock so callers can assert the
-    logging credential forwarded to the scan worker (``gcp_logging_credential`` keyword).
+    Returns the CLI result and the ``start_scanner`` mock so callers can assert the
+    logging credential forwarded to the scanner (``gcp_logging_credential`` keyword).
     """
     mocker.patch.object(scanner_cli, "_configure_file_logging")
     mocker.patch(
@@ -584,7 +681,7 @@ def _run_scanner_command_with_runner(
         runner_mock.return_value.execute.side_effect = execute_side_effect
     else:
         runner_mock.return_value.execute.return_value = execute_return_value
-    process_mock = mocker.patch("multiprocessing.Process")
+    start_scanner_mock = mocker.patch("ostorlab.cli.scanner.scanner.start_scanner")
 
     result = click_testing.CliRunner().invoke(
         rootcli.rootcli,
@@ -597,22 +694,22 @@ def _run_scanner_command_with_runner(
             "11226DS",
         ],
     )
-    return result, process_mock
+    return result, start_scanner_mock
 
 
-def _forwarded_logging_credential(process_mock: plugin.MockType) -> Optional[str]:
-    """The gcp_logging_credential forwarded to the scan worker process."""
+def _forwarded_logging_credential(start_scanner_mock: plugin.MockType) -> Optional[str]:
+    """The gcp_logging_credential forwarded to the scanner."""
     return cast(
-        Optional[str], process_mock.call_args.kwargs["kwargs"]["gcp_logging_credential"]
+        Optional[str], start_scanner_mock.call_args.kwargs["gcp_logging_credential"]
     )
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="does not run on windows")
-def testScannerCommandInvocation_whenCredentialReturnedByApi_forwardsItToProcess(
+def testScannerCommandInvocation_whenCredentialReturnedByApi_forwardsItToScanner(
     mocker: plugin.MockerFixture,
 ) -> None:
-    """The logging credential carried by the scanner config reaches the scan workers."""
-    result, process_mock = _run_scanner_command_with_runner(
+    """The logging credential carried by the scanner config reaches the scanner."""
+    result, start_scanner_mock = _run_scanner_command_with_runner(
         mocker,
         execute_return_value={
             "data": {
@@ -626,7 +723,7 @@ def testScannerCommandInvocation_whenCredentialReturnedByApi_forwardsItToProcess
     )
 
     assert result.exit_code == 0
-    assert _forwarded_logging_credential(process_mock) == '{"project_id": "p"}'
+    assert _forwarded_logging_credential(start_scanner_mock) == '{"project_id": "p"}'
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="does not run on windows")
@@ -634,12 +731,12 @@ def testScannerCommandInvocation_whenRunnerRaisesResponseError_forwardsNoCredent
     mocker: plugin.MockerFixture,
 ) -> None:
     """A runner error is swallowed and no logging credential is forwarded."""
-    result, process_mock = _run_scanner_command_with_runner(
+    result, start_scanner_mock = _run_scanner_command_with_runner(
         mocker, execute_side_effect=api_runner.ResponseError("nope")
     )
 
     assert result.exit_code == 0
-    assert _forwarded_logging_credential(process_mock) is None
+    assert _forwarded_logging_credential(start_scanner_mock) is None
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="does not run on windows")
@@ -647,12 +744,12 @@ def testScannerCommandInvocation_whenTransportFails_forwardsNoCredential(
     mocker: plugin.MockerFixture,
 ) -> None:
     """A transport error is swallowed and no logging credential is forwarded."""
-    result, process_mock = _run_scanner_command_with_runner(
+    result, start_scanner_mock = _run_scanner_command_with_runner(
         mocker, execute_side_effect=httpx.ConnectError("boom")
     )
 
     assert result.exit_code == 0
-    assert _forwarded_logging_credential(process_mock) is None
+    assert _forwarded_logging_credential(start_scanner_mock) is None
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="does not run on windows")
@@ -660,12 +757,12 @@ def testScannerCommandInvocation_whenResponseNotJson_forwardsNoCredential(
     mocker: plugin.MockerFixture,
 ) -> None:
     """A non-JSON response body (ValueError from .json()) is swallowed."""
-    result, process_mock = _run_scanner_command_with_runner(
+    result, start_scanner_mock = _run_scanner_command_with_runner(
         mocker, execute_side_effect=ValueError("No JSON object could be decoded")
     )
 
     assert result.exit_code == 0
-    assert _forwarded_logging_credential(process_mock) is None
+    assert _forwarded_logging_credential(start_scanner_mock) is None
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="does not run on windows")
@@ -673,12 +770,12 @@ def testScannerCommandInvocation_whenScannerMissing_forwardsNoCredential(
     mocker: plugin.MockerFixture,
 ) -> None:
     """An empty scanners list forwards no logging credential."""
-    result, process_mock = _run_scanner_command_with_runner(
+    result, start_scanner_mock = _run_scanner_command_with_runner(
         mocker, execute_return_value={"data": {"scanners": {"scanners": []}}}
     )
 
     assert result.exit_code == 0
-    assert _forwarded_logging_credential(process_mock) is None
+    assert _forwarded_logging_credential(start_scanner_mock) is None
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="does not run on windows")
@@ -686,7 +783,7 @@ def testScannerCommandInvocation_whenCredentialMissing_forwardsNoCredential(
     mocker: plugin.MockerFixture,
 ) -> None:
     """A config without a logging credential forwards no logging credential."""
-    result, process_mock = _run_scanner_command_with_runner(
+    result, start_scanner_mock = _run_scanner_command_with_runner(
         mocker,
         execute_return_value={
             "data": {
@@ -696,4 +793,4 @@ def testScannerCommandInvocation_whenCredentialMissing_forwardsNoCredential(
     )
 
     assert result.exit_code == 0
-    assert _forwarded_logging_credential(process_mock) is None
+    assert _forwarded_logging_credential(start_scanner_mock) is None
