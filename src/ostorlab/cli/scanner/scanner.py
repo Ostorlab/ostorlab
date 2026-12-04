@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
-import multiprocessing
 import os
 import socket
 import sys
@@ -57,18 +57,22 @@ SCANNER_LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
 
 def _configure_file_logging(
     log_file: str | None, log_level: int = logging.INFO
-) -> None:
-    """Persist scanner logs to a file when requested."""
-    if log_file is None:
-        return
+) -> logging.FileHandler | None:
+    """Persist scanner logs to a file when requested.
 
-    log_file_path = os.path.abspath(os.path.expanduser(log_file))
-    os.makedirs(os.path.dirname(log_file_path), exist_ok=True)
+    Returns:
+        The handler writing the scanner logs, the existing one if already set up, None when no file is requested.
+    """
+    if log_file is None:
+        return None
 
     root_logger = logging.getLogger()
     for handler in root_logger.handlers:
         if handler.name == SCANNER_FILE_HANDLER_NAME:
-            return
+            return cast(logging.FileHandler, handler)
+
+    log_file_path = os.path.abspath(os.path.expanduser(log_file))
+    os.makedirs(os.path.dirname(log_file_path), exist_ok=True)
 
     file_handler = logging.FileHandler(log_file_path)
     file_handler.name = SCANNER_FILE_HANDLER_NAME
@@ -82,6 +86,7 @@ def _configure_file_logging(
     if root_logger.level > log_level:
         root_logger.setLevel(log_level)
     logger.info("Persisting on-prem scanner logs to %s.", log_file_path)
+    return file_handler
 
 
 def _fetch_scan_logging_credential(
@@ -127,7 +132,7 @@ def _configure_gcp_logging(gcp_logging_credential: str | None, scanner_id: str) 
     """Attach a labeled Cloud Logging handler to the calling process.
 
     The root CLI already sets up Cloud Logging, but its background transport thread does not survive the fork
-    performed to spawn the scan workers, so every worker must set up its own handler.
+    performed to run in the background, so the scanner sets up its own handler.
     """
     if gcp_logging_credential is None:
         return
@@ -148,8 +153,8 @@ def _configure_gcp_logging(gcp_logging_credential: str | None, scanner_id: str) 
             Callable[[dict[str, Any]], object],
             service_account.Credentials.from_service_account_info,
         )(json.loads(gcp_logging_credential))
-        # The gRPC channel opened by the parent process does not survive the fork, and reusing it silently
-        # drops every record, so workers ship over HTTP instead.
+        # The gRPC channel opened before the fork does not survive it, and reusing it silently drops every
+        # record, so the scanner ships over HTTP instead.
         client = cast(cli_types.CloudLoggingClientFactory, gcp_logging.Client)(
             credentials=credentials, _use_grpc=False
         )
@@ -270,7 +275,9 @@ def scanner(
     )
     scanner_log_file = log_file if persist_logs is True else None
     scanner_log_level = logging.getLevelNamesMapping()[log_level.upper()]
-    _configure_file_logging(scanner_log_file, scanner_log_level)
+    file_handler = _configure_file_logging(
+        log_file=scanner_log_file, log_level=scanner_log_level
+    )
 
     # The import is done for Windows compatibility.
     import daemon as dm
@@ -282,29 +289,26 @@ def scanner(
         reporting_engine_api_key=api_key,
         api_url=api_url,
     )
-    process = multiprocessing.Process(
-        target=start_scanner,
-        kwargs={
-            "api_key": api_key,
-            "scanner_id": scanner_id,
-            "state_reporter": state_reporter,
-            "log_file": scanner_log_file,
-            "log_level": scanner_log_level,
-            "gcp_logging_credential": gcp_logging_credential,
-            "max_concurrent_scans": parallel,
-            "snapshot_settings": snapshot_settings,
-            "api_url": api_url,
-            "scanner_url": scanner_url,
-            "auto_update": ctx.obj.get("auto_update") is True,
-        },
+    preserved_files = [] if file_handler is None else [file_handler.stream]
+    run_context: contextlib.AbstractContextManager[object] = (
+        dm.DaemonContext(files_preserve=preserved_files)
+        if daemon is True
+        else contextlib.nullcontext()
     )
-    process.start()
-
-    if daemon is True:
-        with dm.DaemonContext():
-            process.join()
-    else:
-        process.join()
+    with run_context:
+        start_scanner(
+            api_key=api_key,
+            scanner_id=scanner_id,
+            state_reporter=state_reporter,
+            log_file=scanner_log_file,
+            log_level=scanner_log_level,
+            gcp_logging_credential=gcp_logging_credential,
+            max_concurrent_scans=parallel,
+            snapshot_settings=snapshot_settings,
+            api_url=api_url,
+            scanner_url=scanner_url,
+            auto_update=ctx.obj.get("auto_update") is True,
+        )
 
 
 def _load_snapshot_settings(
