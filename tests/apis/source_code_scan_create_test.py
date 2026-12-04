@@ -2,6 +2,7 @@
 
 import json
 
+from ostorlab.apis import scan_create
 from ostorlab.apis import source_code_scan_create
 
 REPOSITORY = source_code_scan_create.Repository(
@@ -79,3 +80,41 @@ def testCreateSourceCodeScanAPIRequest_whenBranchProvided_shouldSendBranchWithou
 
     assert variables["branchName"] == "main"
     assert variables["commitHash"] is None
+
+
+def testCreateSourceCodeScanAPIRequest_whenScanSourceProvided_shouldSendScanSource() -> (
+    None
+):
+    api_request = source_code_scan_create.CreateSourceCodeScanAPIRequest(
+        repository=REPOSITORY,
+        scan_profile="Source Code Fast Scan",
+        commit_hash="0123abcd",
+        scan_source=scan_create.ScanSource(
+            source="github", repository="acme/demo", pr_number="11", branch="dev"
+        ),
+    )
+
+    data = api_request.data
+
+    assert "scanSource: $scanSource" in data["query"]
+    assert json.loads(data["variables"])["scanSource"] == {
+        "source": "github",
+        "repository": "acme/demo",
+        "prNumber": "11",
+        "branch": "dev",
+    }
+
+
+def testCreateSourceCodeScanAPIRequest_whenScanSourceOmitted_shouldNotSendScanSource() -> (
+    None
+):
+    api_request = source_code_scan_create.CreateSourceCodeScanAPIRequest(
+        repository=REPOSITORY,
+        scan_profile="Source Code Fast Scan",
+        commit_hash="0123abcd",
+    )
+
+    data = api_request.data
+
+    assert "scanSource" not in data["query"]
+    assert "scanSource" not in json.loads(data["variables"])

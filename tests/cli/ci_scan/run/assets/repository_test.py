@@ -72,6 +72,56 @@ def testRepositoryScan_whenCommitProvided_shouldCreateScanOfResolvedRepository(
     assert create_variables["title"] == "CI scan"
 
 
+def testRepositoryScan_whenSourceProvided_shouldSendScanSource(
+    mocker: plugin.MockerFixture,
+) -> None:
+    execute = mocker.patch(
+        EXECUTE_PATH, side_effect=[_repositories_result(REPOSITORY), SCAN_CREATED]
+    )
+
+    result = _invoke(
+        "--scan-profile=source_code_fast_scan",
+        "--title=CI scan",
+        "--source=github",
+        "--repository=acme/demo",
+        "--pr-number=11",
+        "--branch=dev",
+        "repository",
+        "--full-name=acme/demo",
+        "--commit=0123abcd",
+    )
+
+    assert result.exit_code == 0, result.output
+    create_variables = json.loads(execute.call_args_list[1].args[0].data["variables"])
+    assert create_variables["scanSource"] == {
+        "source": "github",
+        "repository": "acme/demo",
+        "prNumber": "11",
+        "branch": "dev",
+    }
+    assert create_variables["commitHash"] == "0123abcd"
+
+
+def testRepositoryScan_whenSourceOmitted_shouldNotSendScanSource(
+    mocker: plugin.MockerFixture,
+) -> None:
+    execute = mocker.patch(
+        EXECUTE_PATH, side_effect=[_repositories_result(REPOSITORY), SCAN_CREATED]
+    )
+
+    result = _invoke(
+        "--scan-profile=source_code_fast_scan",
+        "--title=CI scan",
+        "repository",
+        "--full-name=acme/demo",
+        "--commit=0123abcd",
+    )
+
+    assert result.exit_code == 0, result.output
+    create_variables = json.loads(execute.call_args_list[1].args[0].data["variables"])
+    assert "scanSource" not in create_variables
+
+
 def testRepositoryScan_whenRepositoryNotReachable_shouldExitWithoutCreatingScan(
     mocker: plugin.MockerFixture,
 ) -> None:
