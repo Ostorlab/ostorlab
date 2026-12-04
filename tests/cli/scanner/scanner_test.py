@@ -292,10 +292,10 @@ def testScannerCommandInvocation_whenParallelScanNumberIsGiven_runsScannerWithTh
     ("flags", "auto_update"),
     [([], False), (["--auto-update"], True), (["--no-auto-update"], False)],
 )
-def testScannerCommandInvocation_whenAutoUpdateFlagIsGiven_forwardsItToWorker(
+def testScannerCommandInvocation_whenAutoUpdateFlagIsGiven_forwardsItToScanner(
     mocker: plugin.MockerFixture, flags: list[str], auto_update: bool
 ) -> None:
-    create_process_mock = mocker.patch("multiprocessing.Process")
+    start_scanner_mock = mocker.patch("ostorlab.cli.scanner.scanner.start_scanner")
     mocker.patch.object(
         auto_updater.AutoUpdater, "get_available_update", return_value=None
     )
@@ -307,17 +307,20 @@ def testScannerCommandInvocation_whenAutoUpdateFlagIsGiven_forwardsItToWorker(
     )
 
     assert result.exit_code == 0, result.output
-    assert create_process_mock.call_args.kwargs["kwargs"]["auto_update"] is auto_update
+    assert start_scanner_mock.call_args.kwargs["auto_update"] is auto_update
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="does not run on windows")
-def testScannerCommandInvocation_whenAutoUpdateIsSet_updatesBeforeStartingTheWorker(
+def testScannerCommandInvocation_whenAutoUpdateIsSet_updatesBeforeStartingTheScanner(
     mocker: plugin.MockerFixture,
 ) -> None:
-    create_process_mock = mocker.patch("multiprocessing.Process")
+    calls = mocker.Mock()
+    start_scanner_mock = mocker.patch("ostorlab.cli.scanner.scanner.start_scanner")
     get_update_mock = mocker.patch.object(
         auto_updater.AutoUpdater, "get_available_update", return_value=None
     )
+    calls.attach_mock(get_update_mock, "get_available_update")
+    calls.attach_mock(start_scanner_mock, "start_scanner")
 
     runner = click_testing.CliRunner()
     result = runner.invoke(
@@ -326,8 +329,10 @@ def testScannerCommandInvocation_whenAutoUpdateIsSet_updatesBeforeStartingTheWor
     )
 
     assert result.exit_code == 0, result.output
-    get_update_mock.assert_called_once()
-    create_process_mock.return_value.start.assert_called_once()
+    assert [call[0] for call in calls.mock_calls] == [
+        "get_available_update",
+        "start_scanner",
+    ]
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="does not run on windows")
