@@ -232,6 +232,12 @@ def _start_periodic_persist_state(
     required=False,
 )
 @click.option(
+    "--mq-memory",
+    help="Memory in bytes reserved for and limited to the message queue of each scan. Defaults to 10 GiB.",
+    type=click.IntRange(1, None),
+    required=False,
+)
+@click.option(
     "--api-url",
     help="Ostorlab API GraphQL endpoint. Defaults to https://api.ostorlab.co/apis/graphql.",
     required=False,
@@ -254,6 +260,7 @@ def scanner(
     parallel: int,
     snapshot_bucket: str | None,
     snapshot_service_account: str | None,
+    mq_memory: int | None = None,
     api_url: str | None = None,
     scanner_url: str | None = None,
 ) -> None:
@@ -305,6 +312,7 @@ def scanner(
             gcp_logging_credential=gcp_logging_credential,
             max_concurrent_scans=parallel,
             snapshot_settings=snapshot_settings,
+            mq_memory=mq_memory,
             api_url=api_url,
             scanner_url=scanner_url,
             auto_update=ctx.obj.get("auto_update") is True,
@@ -337,6 +345,7 @@ def start_scanner(
     gcp_logging_credential: str | None = None,
     max_concurrent_scans: int = 1,
     snapshot_settings: definitions.SnapshotSettings | None = None,
+    mq_memory: int | None = None,
     api_url: str | None = None,
     scanner_url: str | None = None,
     auto_update: bool = False,
@@ -352,6 +361,7 @@ def start_scanner(
         gcp_logging_credential: GCP Logging JSON credentials for agent containers.
         max_concurrent_scans: Number of universes the host may run at once.
         snapshot_settings: Snapshot storage of the paused scans, None when scans cannot be paused or resumed.
+        mq_memory: Memory in bytes reserved for and limited to the MQ service of each scan, None for the default.
         api_url: Ostorlab API GraphQL endpoint, None for the default one.
         scanner_url: Ostorlab scanner GraphQL endpoint, None for the default one.
         auto_update: Whether to update to the latest ostorlab version (oxo tool) on PyPI.
@@ -375,6 +385,7 @@ def start_scanner(
         gcp_logging_credential=gcp_logging_credential,
         max_concurrent_scans=max_concurrent_scans,
         snapshot_settings=snapshot_settings,
+        mq_memory=mq_memory,
         api_url=api_url,
         scanner_url=scanner_url,
         auto_update=auto_update,

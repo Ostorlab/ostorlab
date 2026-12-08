@@ -391,8 +391,32 @@ def testHandleMessages_whenGcpCredentialProvided_forwardsItToStartScan(
         api_key="test-key",
         gcp_logging_credential="gcp-credential",
         snapshot_settings=None,
+        mq_memory=None,
         api_url=None,
     )
+
+
+def testHandleMessages_whenMqMemoryProvided_forwardsItToStartScan(
+    mocker: plugin.MockerFixture,
+) -> None:
+    """The MQ memory of the scanner reaches the runtime of each scan."""
+    runner = _mock_reserved_scan(mocker)
+    start_scan_mock = mocker.patch(
+        "ostorlab.scanner.scan_handler.callbacks.start_scan", return_value="42"
+    )
+    state_reporter = scanner_state_reporter.ScannerStateReporter(
+        scanner_id="GGBD-DJJD-DKJK-DJDD",
+        hostname="test-host",
+        ip="192.168.0.1",
+    )
+    scan_handler_instance = scan_handler.ScanHandler(
+        state_reporter=state_reporter, mq_memory=2 * 1024**3
+    )
+
+    with pytest.raises(RuntimeError, match="stop"):
+        scan_handler_instance.handle_messages(runner, api_key="test_key")
+
+    assert start_scan_mock.call_args.kwargs["mq_memory"] == 2 * 1024**3
 
 
 def testReserveSingleScan_whenEntryHasNoId_skipsEntry(

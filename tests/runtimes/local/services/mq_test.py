@@ -264,5 +264,23 @@ def testLocalRabbitMQStart_always_limitsServiceMemory(
     lrm.start()
 
     resources = docker_client.services.create.call_args.kwargs["resources"]
-    assert resources["Limits"] == {"MemoryBytes": mq.MQ_MEMORY_LIMIT}
+    assert resources["Limits"] == {"MemoryBytes": mq.MQ_MEMORY_RESERVATION}
     assert resources["Reservations"] == {"MemoryBytes": mq.MQ_MEMORY_RESERVATION}
+
+
+def testLocalRabbitMQStart_whenMqMemoryProvided_usesItForLimitAndReservation(
+    mocker: plugin.MockerFixture,
+) -> None:
+    """A custom memory size is both reserved for and limited to the RabbitMQ service."""
+    docker_client = mocker.MagicMock()
+    docker_client.configs.get.side_effect = docker.errors.NotFound("new")
+    mocker.patch("docker.from_env", return_value=docker_client)
+    lrm = mq.LocalRabbitMQ(
+        name="test_mq", network="test_network", mq_memory=2 * 1024**3
+    )
+
+    lrm.start()
+
+    resources = docker_client.services.create.call_args.kwargs["resources"]
+    assert resources["Limits"] == {"MemoryBytes": 2 * 1024**3}
+    assert resources["Reservations"] == {"MemoryBytes": 2 * 1024**3}

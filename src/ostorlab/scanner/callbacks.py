@@ -582,6 +582,7 @@ def start_scan(
     api_key: str | None = None,
     gcp_logging_credential: str | None = None,
     snapshot_settings: definitions.SnapshotSettings | None = None,
+    mq_memory: int | None = None,
     api_url: str | None = None,
 ) -> Optional[int | str]:
     """Responsible for triggering an Ostorlab scan, after receiving a scan from the API.
@@ -594,6 +595,7 @@ def start_scan(
         api_key: Optional api key to fetch short-lived download tokens for agent images.
         gcp_logging_credential: GCP Logging JSON credentials for agent containers.
         snapshot_settings: Snapshot storage: paused scans resume from it and the stop scan agent saves to it.
+        mq_memory: Memory in bytes reserved for and limited to the MQ service of each scan, None for the default.
         api_url: Ostorlab API GraphQL endpoint, None for the default one.
     """
     logger.debug("Triggering scan after receiving scan from API")
@@ -621,6 +623,7 @@ def start_scan(
                 run_default_agents=False,
                 gcp_logging_credential=gcp_logging_credential,
                 snapshot_settings=snapshot_settings,
+                mq_memory=mq_memory,
             ),
         )
         runtime_instance.api_url = api_url

@@ -144,6 +144,7 @@ class LocalRuntime(runtime.Runtime[int | str]):
         gcp_logging_credential: typing.Optional[str] = None,
         run_default_agents: bool = True,
         snapshot_settings: typing.Optional[definitions.SnapshotSettings] = None,
+        mq_memory: typing.Optional[int] = None,
         **kwargs: object,
     ) -> None:
         super().__init__()
@@ -160,6 +161,9 @@ class LocalRuntime(runtime.Runtime[int | str]):
         self._gcp_logging_credential = gcp_logging_credential
         self._run_default_agents: bool = run_default_agents
         self._snapshot_settings = snapshot_settings
+        self._mq_memory: int = (
+            mq_memory if mq_memory is not None else mq.MQ_MEMORY_RESERVATION
+        )
         # Snapshot of the scan resumed with `resume`, restored instead of the one of the snapshot storage.
         self._paused_snapshot: typing.Optional[snapshot.UniverseSnapshot] = None
         self._log_streamer: typing.Optional[log_streamer.LogStream] = None
@@ -764,7 +768,10 @@ class LocalRuntime(runtime.Runtime[int | str]):
     def _start_mq_service(self) -> None:
         """Start a local rabbitmq service."""
         self._mq_service = mq.LocalRabbitMQ(
-            name=self.name, network=self.network, exposed_ports=self._mq_exposed_ports
+            name=self.name,
+            network=self.network,
+            exposed_ports=self._mq_exposed_ports,
+            mq_memory=self._mq_memory,
         )
         self._mq_service.start()
         if "mq" in self.follow and self._mq_service.service is not None:

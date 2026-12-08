@@ -115,7 +115,27 @@ def testStartScan_whenGcpCredentialProvided_forwardsItToLocalRuntime(
         run_default_agents=False,
         gcp_logging_credential="gcp-credential",
         snapshot_settings=None,
+        mq_memory=None,
     )
+
+
+def testStartScan_whenMqMemoryProvided_forwardsItToLocalRuntime(
+    mocker: plugin.MockerFixture,
+) -> None:
+    """The MQ memory of the scanner reaches the runtime of each scan."""
+    _setup_start_scan_mocks(mocker)
+    select_runtime_mock = mocker.patch(
+        "ostorlab.scanner.callbacks.registry.select_runtime",
+        return_value=mocker.MagicMock(),
+    )
+
+    callbacks.start_scan(
+        {"id": 42, "agentGroup": {"agents": [{"key": "agent/ostorlab/stop_scan"}]}},
+        mocker.MagicMock(),
+        mq_memory=2 * 1024**3,
+    )
+
+    assert select_runtime_mock.call_args.kwargs["mq_memory"] == 2 * 1024**3
 
 
 def testStartScan_whenSnapshotSettingsProvided_forwardsThemToLocalRuntime(

@@ -1587,3 +1587,29 @@ def testLocalRuntimeAreServicesReady_whenServiceCreationFails_raisesWithoutWaiti
         runtime._check_services_healthy()
 
     sleep.assert_not_called()
+
+
+def testStartMqService_whenNoMqMemoryProvided_createsMqServiceWithDefaultMemory(
+    mocker: plugin.MockerFixture,
+) -> None:
+    """Without an explicit size, the MQ service keeps the default memory."""
+    mq_class_mock = mocker.patch("ostorlab.runtimes.local.runtime.mq.LocalRabbitMQ")
+    local_runtime_instance = local_runtime.LocalRuntime(scan_id=42)
+
+    local_runtime_instance._start_mq_service()
+
+    assert mq_class_mock.call_args.kwargs["mq_memory"] == mq.MQ_MEMORY_RESERVATION
+
+
+def testStartMqService_whenMqMemoryProvided_createsMqServiceWithIt(
+    mocker: plugin.MockerFixture,
+) -> None:
+    """The memory given to the runtime reaches the MQ service."""
+    mq_class_mock = mocker.patch("ostorlab.runtimes.local.runtime.mq.LocalRabbitMQ")
+    local_runtime_instance = local_runtime.LocalRuntime(
+        scan_id=42, mq_memory=2 * 1024**3
+    )
+
+    local_runtime_instance._start_mq_service()
+
+    assert mq_class_mock.call_args.kwargs["mq_memory"] == 2 * 1024**3

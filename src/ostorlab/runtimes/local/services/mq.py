@@ -25,7 +25,6 @@ logger = logging.getLogger(__name__)
 
 MQ_IMAGE = "rabbitmq:3.9-management"
 MQ_MEMORY_RESERVATION = 10 * 1024**3
-MQ_MEMORY_LIMIT = MQ_MEMORY_RESERVATION
 MQ_READINESS_COMMAND = ["rabbitmq-diagnostics", "-q", "check_port_connectivity"]
 MQ_READINESS_ATTEMPTS = 60
 MQ_READINESS_WAIT_SECONDS = 1
@@ -47,6 +46,7 @@ class LocalRabbitMQ:
         network: str,
         exposed_ports: typing.Optional[dict[int, int]] = None,
         image: str = MQ_IMAGE,
+        mq_memory: int = MQ_MEMORY_RESERVATION,
     ) -> None:
         """Initialize the MQ service parameters.
         Args:
@@ -54,6 +54,7 @@ class LocalRabbitMQ:
             network: Network used for the Docker MQ service.
             exposed_ports: The list of MQ service exposed ports
             image: MQ Docker image
+            mq_memory: Memory in bytes reserved for and limited to the MQ service.
         """
         self._uuid = uuid.uuid4()
         self._name = name
@@ -61,6 +62,7 @@ class LocalRabbitMQ:
         # images
         self._mq_image = image
         self._network = network
+        self._mq_memory = mq_memory
         self._mq_host = f"mq_{self._name}"
         # service
         self._mq_service: typing.Optional[services.Service] = None
@@ -183,7 +185,7 @@ class LocalRabbitMQ:
                 configs=configs,
                 endpoint_spec=endpoint_spec,
                 resources=types.Resources(
-                    mem_limit=MQ_MEMORY_LIMIT, mem_reservation=MQ_MEMORY_RESERVATION
+                    mem_limit=self._mq_memory, mem_reservation=self._mq_memory
                 ),
                 mounts=[persistent_storage],
             )

@@ -383,6 +383,46 @@ def testScannerCommandInvocation_whenNoSnapshotStorage_forwardsNone(
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="does not run on windows")
+def testScannerCommandInvocation_whenMqMemoryProvided_forwardsItToScanner(
+    mocker: plugin.MockerFixture,
+) -> None:
+    """The MQ memory option reaches the scanner."""
+    start_scanner_mock = mocker.patch("ostorlab.cli.scanner.scanner.start_scanner")
+
+    runner = click_testing.CliRunner()
+    result = runner.invoke(
+        rootcli.rootcli,
+        [
+            "scanner",
+            "--no-daemon",
+            "--scanner-id",
+            "11226DS",
+            "--mq-memory",
+            "2147483648",
+        ],
+    )
+
+    assert result.exit_code == 0
+    assert start_scanner_mock.call_args.kwargs["mq_memory"] == 2147483648
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="does not run on windows")
+def testScannerCommandInvocation_whenNoMqMemory_forwardsNone(
+    mocker: plugin.MockerFixture,
+) -> None:
+    """Without the option, the scanner keeps the default MQ memory."""
+    start_scanner_mock = mocker.patch("ostorlab.cli.scanner.scanner.start_scanner")
+
+    runner = click_testing.CliRunner()
+    result = runner.invoke(
+        rootcli.rootcli, ["scanner", "--no-daemon", "--scanner-id", "11226DS"]
+    )
+
+    assert result.exit_code == 0
+    assert start_scanner_mock.call_args.kwargs["mq_memory"] is None
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="does not run on windows")
 def testScannerCommandInvocation_whenOnlySnapshotBucketProvided_exitsWithError(
     mocker: plugin.MockerFixture,
 ) -> None:

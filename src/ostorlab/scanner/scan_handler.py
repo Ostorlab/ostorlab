@@ -61,6 +61,7 @@ class ScanHandler:
         gcp_logging_credential: str | None = None,
         max_concurrent_scans: int = 1,
         snapshot_settings: definitions.SnapshotSettings | None = None,
+        mq_memory: int | None = None,
         api_url: str | None = None,
         retry_wait: tenacity.wait.WaitBaseT | None = None,
         auto_update: bool = False,
@@ -79,6 +80,7 @@ class ScanHandler:
         self._next_update_check = time.monotonic()
         self._api_url = api_url
         self._snapshot_settings = snapshot_settings
+        self._mq_memory = mq_memory
         self._scan_resource_requirements = scan_resource_requirements or {}
         self._gcp_logging_credential = gcp_logging_credential
         self._max_concurrent_scans = max_concurrent_scans
@@ -314,6 +316,7 @@ class ScanHandler:
                 api_key=api_key,
                 gcp_logging_credential=self._gcp_logging_credential,
                 snapshot_settings=self._snapshot_settings,
+                mq_memory=self._mq_memory,
                 api_url=self._api_url,
             )
             if started_scan_id is None:
@@ -403,6 +406,7 @@ def start_scan_loop(
     gcp_logging_credential: str | None = None,
     max_concurrent_scans: int = 1,
     snapshot_settings: definitions.SnapshotSettings | None = None,
+    mq_memory: int | None = None,
     api_url: str | None = None,
     scanner_url: str | None = None,
     auto_update: bool = False,
@@ -416,6 +420,7 @@ def start_scan_loop(
         gcp_logging_credential: GCP Logging JSON credentials for agent containers.
         max_concurrent_scans: Number of universes the host may run at once.
         snapshot_settings: Snapshot storage of the paused scans, None when scans cannot be paused or resumed.
+        mq_memory: Memory in bytes reserved for and limited to the MQ service of each scan, None for the default.
         api_url: Ostorlab API GraphQL endpoint, None for the default one.
         scanner_url: Ostorlab scanner GraphQL endpoint, None for the default one.
         auto_update: Whether to update to the latest ostorlab version (oxo tool) on PyPI.
@@ -444,6 +449,7 @@ def start_scan_loop(
         gcp_logging_credential=gcp_logging_credential,
         max_concurrent_scans=max_concurrent_scans,
         snapshot_settings=snapshot_settings,
+        mq_memory=mq_memory,
         api_url=api_url,
         auto_update=auto_update,
     )
