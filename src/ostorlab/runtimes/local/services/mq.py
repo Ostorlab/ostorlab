@@ -24,8 +24,7 @@ from ostorlab.runtimes.local.services import container_exec
 logger = logging.getLogger(__name__)
 
 MQ_IMAGE = "rabbitmq:3.9-management"
-MQ_MEMORY_RESERVATION = 10 * 1024**3
-MQ_MEMORY_LIMIT = MQ_MEMORY_RESERVATION
+MQ_MEMORY_LIMIT = 10 * 1024**3
 MQ_READINESS_COMMAND = ["rabbitmq-diagnostics", "-q", "check_port_connectivity"]
 MQ_READINESS_ATTEMPTS = 60
 MQ_READINESS_WAIT_SECONDS = 1
@@ -182,9 +181,7 @@ class LocalRabbitMQ:
                 labels={"ostorlab.universe": self._name, "ostorlab.mq": ""},
                 configs=configs,
                 endpoint_spec=endpoint_spec,
-                resources=types.Resources(
-                    mem_limit=MQ_MEMORY_LIMIT, mem_reservation=MQ_MEMORY_RESERVATION
-                ),
+                resources=types.Resources(mem_limit=MQ_MEMORY_LIMIT),
                 mounts=[persistent_storage],
             )
         except docker.errors.APIError as e:
