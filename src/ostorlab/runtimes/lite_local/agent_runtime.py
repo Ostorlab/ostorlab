@@ -151,6 +151,9 @@ typing.cast(
 ).parse_mount_string = _parse_mount_string
 
 
+QUEUE_KEYS_LABEL = "ostorlab.queue_keys"
+
+
 class AgentRuntime:
     """Class to consolidate the agent settings and agent default definition, and create the agent service."""
 
@@ -480,6 +483,13 @@ class AgentRuntime:
                 "ostorlab.queue_name": group_service_name
                 if group_service_name is not None and group_service_name != ""
                 else agent_definition.name,
+                ## The routing keys the agent binds its queue to, as agent.py builds them from its in selectors.
+                QUEUE_KEYS_LABEL: ",".join(
+                    f"{selector}.#"
+                    for selector in (
+                        self.agent.in_selectors or agent_definition.in_selectors or []
+                    )
+                ),
             },
             container_labels=self.labels
             | {
