@@ -176,6 +176,7 @@ class Message(_message.Message):
     DURATION_FIELD_NUMBER: _builtins.int
     ARGS_FIELD_NUMBER: _builtins.int
     DEVICE_SESSION_TOKEN_FIELD_NUMBER: _builtins.int
+    HUB_INTERFACE_FIELD_NUMBER: _builtins.int
     device_id: _builtins.str
     """Device identifier."""
     device_type: _builtins.str
@@ -186,6 +187,8 @@ class Message(_message.Message):
     """Device version."""
     device_session_token: _builtins.str
     """Device session token, set when allocated through the scanning engine's DaaS API."""
+    hub_interface: _builtins.str
+    """Interface on the VPN hub carrying the device's traffic, set when the device joined a scan tunnel on the hub."""
     @_builtins.property
     def device_credentials(self) -> Global___Credentials:
         """Device credentials."""
@@ -219,10 +222,11 @@ class Message(_message.Message):
         duration: Global___Duration | None = ...,
         args: _abc.Iterable[Global___Argument] | None = ...,
         device_session_token: _builtins.str | None = ...,
+        hub_interface: _builtins.str | None = ...,
     ) -> None: ...
-    _HasFieldArgType: _TypeAlias = _typing.Literal["device_credentials", b"device_credentials", "device_id", b"device_id", "device_name", b"device_name", "device_relay", b"device_relay", "device_relay_credentials", b"device_relay_credentials", "device_session_token", b"device_session_token", "device_type", b"device_type", "device_version", b"device_version", "duration", b"duration"]  # noqa: Y015
+    _HasFieldArgType: _TypeAlias = _typing.Literal["device_credentials", b"device_credentials", "device_id", b"device_id", "device_name", b"device_name", "device_relay", b"device_relay", "device_relay_credentials", b"device_relay_credentials", "device_session_token", b"device_session_token", "device_type", b"device_type", "device_version", b"device_version", "duration", b"duration", "hub_interface", b"hub_interface"]  # noqa: Y015
     def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
-    _ClearFieldArgType: _TypeAlias = _typing.Literal["args", b"args", "device_credentials", b"device_credentials", "device_id", b"device_id", "device_name", b"device_name", "device_relay", b"device_relay", "device_relay_credentials", b"device_relay_credentials", "device_session_token", b"device_session_token", "device_type", b"device_type", "device_version", b"device_version", "duration", b"duration"]  # noqa: Y015
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["args", b"args", "device_credentials", b"device_credentials", "device_id", b"device_id", "device_name", b"device_name", "device_relay", b"device_relay", "device_relay_credentials", b"device_relay_credentials", "device_session_token", b"device_session_token", "device_type", b"device_type", "device_version", b"device_version", "duration", b"duration", "hub_interface", b"hub_interface"]  # noqa: Y015
     def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
     def WhichOneof(self, oneof_group: _Never) -> None: ...
 

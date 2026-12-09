@@ -58,4 +58,6 @@ message Message {
   repeated Argument args = 9;
   // Device session token, set when allocated through the scanning engine's DaaS API.
   optional string device_session_token = 10;
+  // Interface on the VPN hub carrying the device's traffic, set when the device joined a scan tunnel on the hub.
+  optional string hub_interface = 11;
 }
