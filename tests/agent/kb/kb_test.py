@@ -43,6 +43,42 @@ def testKbGetAttribute_whenEntryIsInAMappingFile_returnsMappedStandard() -> None
     assert set(category_keys).issubset(set(groups["ISO_27001_2022"]))
 
 
+def testKbGetAttribute_forEveryMappedEntry_returnsEveryMappedControl() -> None:
+    """Test every entry of every bundled `CATEGORIES/<KEY>.json` file carries its mapped controls."""
+    kb_path = pathlib.Path(kb.__file__).parent / kb.KB_FOLDER
+    mapping_paths = sorted((kb_path / kb.CATEGORIES_FOLDER).glob("*.json"))
+    expected: dict[str, dict[str, set[str]]] = {}
+    for mapping_path in mapping_paths:
+        mapping_file = json.loads(mapping_path.read_text(encoding="utf-8"))
+        for entry_folder, category_keys in mapping_file["mappings"].items():
+            expected.setdefault(entry_folder.strip("/"), {}).setdefault(
+                mapping_file["key"], set()
+            ).update(category_keys)
+    errors: list[str] = []
+
+    for entry_folder, standards in sorted(expected.items()):
+        meta_path = kb_path / entry_folder / kb.META_JSON
+        if meta_path.is_file() is False:
+            errors.append(f"{entry_folder} is not a KB entry")
+            continue
+        entry = getattr(kb.KB, pathlib.PurePosixPath(entry_folder).name)
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        if entry.title != meta["title"]:
+            errors.append(f"{entry_folder} resolves to another entry: {entry.title}")
+            continue
+        groups = {
+            group["key"]: set(group["categories"])
+            for group in entry.category_groups or []
+        }
+        for standard_key, category_keys in sorted(standards.items()):
+            missing = sorted(category_keys - groups.get(standard_key, set()))
+            if len(missing) > 0:
+                errors.append(f"{entry_folder} misses {standard_key} {missing}")
+
+    assert len(mapping_paths) > 0
+    assert errors == []
+
+
 def testLoadCategoryMappings_whenFilesMapTheSameEntry_mergesWithoutDuplicates(
     tmp_path: pathlib.Path,
 ) -> None:
