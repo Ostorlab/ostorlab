@@ -43,6 +43,7 @@ HEALTHCHECK_START_PERIOD = 60 * SECOND
 HEALTHCHECK_START_INTERVAL = 2 * SECOND
 HEALTHCHECK_INTERVAL = 30 * SECOND
 MAX_SERVICE_NAME_LEN = 63
+QUEUE_KEYS_LABEL = "ostorlab.queue_keys"
 MAX_RANDOM_NAME_LEN = 5
 # Swarm stores these fields only when they are set explicitly, and fills them in on read when
 # asked for defaults. A client that scales a service by re-fetching the spec with
@@ -490,6 +491,13 @@ class AgentRuntime:
                 "ostorlab.queue_name": group_service_name
                 if group_service_name is not None and group_service_name != ""
                 else agent_definition.name,
+                ## The routing keys the agent binds its queue to, as agent.py builds them from its in selectors.
+                QUEUE_KEYS_LABEL: ",".join(
+                    f"{selector}.#"
+                    for selector in (
+                        self.agent.in_selectors or agent_definition.in_selectors or []
+                    )
+                ),
             },
             container_labels=self.labels
             | {

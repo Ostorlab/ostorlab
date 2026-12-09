@@ -266,3 +266,57 @@ def testLocalRabbitMQStart_always_limitsMemoryWithoutReservingIt(
     resources = docker_client.services.create.call_args.kwargs["resources"]
     assert resources["Limits"] == {"MemoryBytes": mq.MQ_MEMORY_LIMIT}
     assert "Reservations" not in resources
+
+
+def testLocalRabbitMQListBindings_always_returnsTheKeysOfEachQueueWithoutTheDefaultExchange(
+    mocker: plugin.MockerFixture,
+) -> None:
+    """The bindings are listed with rabbitmqctl inside the MQ container, the default exchange is left out."""
+    lrm, docker_client = _mock_mq_with_task(mocker, task_state="running", exit_code=0)
+    exec_run = docker_client.containers.get.return_value.exec_run
+    exec_run.return_value.output = json.dumps(
+        [
+            {
+                "source_name": "",
+                "destination_name": "nmap_queue",
+                "destination_kind": "queue",
+                "routing_key": "nmap_queue",
+            },
+            {
+                "source_name": "ostorlab_topic_42",
+                "destination_name": "nmap_queue",
+                "destination_kind": "queue",
+                "routing_key": "v3.asset.ip.#",
+            },
+            {
+                "source_name": "ostorlab_topic_42",
+                "destination_name": "other_exchange",
+                "destination_kind": "exchange",
+                "routing_key": "v3.#",
+            },
+        ]
+    ).encode()
+
+    queue_bindings = lrm.list_bindings()
+
+    assert queue_bindings == {"nmap_queue": {"v3.asset.ip.#"}}
+    exec_run.assert_called_once_with(mq.MQ_LIST_BINDINGS_COMMAND + ["-p", "/"])
+
+
+@pytest.mark.parametrize(
+    "output",
+    [
+        b"Error: not running",
+        b'[{"source_name": "ostorlab_topic_42"}]',
+        b'{"error": "x"}',
+    ],
+)
+def testLocalRabbitMQListBindings_whenOutputIsInvalid_raisesExecError(
+    mocker: plugin.MockerFixture, output: bytes
+) -> None:
+    """An answer that is not a list of bindings cannot be used."""
+    lrm, docker_client = _mock_mq_with_task(mocker, task_state="running", exit_code=0)
+    docker_client.containers.get.return_value.exec_run.return_value.output = output
+
+    with pytest.raises(container_exec.ExecError):
+        lrm.list_bindings()

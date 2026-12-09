@@ -9,6 +9,7 @@ from __future__ import annotations
 import builtins
 import logging
 import threading
+import time
 import typing
 from concurrent import futures
 from urllib import parse
@@ -56,6 +57,9 @@ console = cli_console.Console(logger=logger)
 
 ASSET_CLOUD_INJECTION_AGENT = "agent/ostorlab/cloud_inject_asset"
 ASSET_INJECTION_AGENT_DEFAULT = "agent/ostorlab/inject_asset"
+ASSET_STREAMED_INJECTION_AGENT = "agent/ostorlab/streamed_inject_asset"
+AGENT_QUEUES_TIMEOUT_SECONDS = 180
+AGENT_QUEUES_CHECK_INTERVAL_SECONDS = 1
 TRACKER_AGENT_DEFAULT = "agent/ostorlab/tracker"
 LOCAL_PERSIST_VULNZ_AGENT_DEFAULT = "agent/ostorlab/local_persist_vulnz"
 
@@ -304,6 +308,23 @@ class LocalRuntime(runtime.Runtime[int | str]):
             is_healthy = self._check_agents_healthy()
             if is_healthy is False:
                 raise AgentNotHealthy()
+            streamed_inject_asset_agent_settings = next(
+                (
+                    agent
+                    for agent in agent_group_definition.agents
+                    if agent.key == ASSET_STREAMED_INJECTION_AGENT
+                ),
+                None,
+            )
+            if streamed_inject_asset_agent_settings is not None:
+                console.info("Waiting for the agent queues")
+                self._wait_for_agent_queues(self._list_agent_queue_keys())
+                console.info("Starting the streamed asset injection")
+                self._start_agent(
+                    streamed_inject_asset_agent_settings, extra_configs=[]
+                )
+                if self._check_agents_healthy() is False:
+                    raise AgentNotHealthy()
 
             if assets is not None:
                 inject_asset_agent_settings = next(
@@ -833,7 +854,8 @@ class LocalRuntime(runtime.Runtime[int | str]):
             future_to_agent = {
                 executor.submit(self._start_agent, agent, extra_configs=[]): agent
                 for agent in agent_group_definition.agents
-                if agent.key != ASSET_CLOUD_INJECTION_AGENT
+                if agent.key
+                not in (ASSET_CLOUD_INJECTION_AGENT, ASSET_STREAMED_INJECTION_AGENT)
             }
             for future in futures.as_completed(future_to_agent):
                 future.result()
@@ -917,6 +939,66 @@ class LocalRuntime(runtime.Runtime[int | str]):
             )
         except docker.errors.NotFound:
             return False
+
+    def _list_agent_queue_keys(self) -> dict[str, set[str]]:
+        """Lists the routing keys each started agent binds its queue to, from the labels of the agent services.
+
+        An agent declares the queue `<ostorlab.queue_name label>_queue`. Agents without keys receive no message.
+        """
+        queue_keys: dict[str, set[str]] = {}
+        for service in typing.cast(
+            docker.DockerClient, self._docker_client
+        ).services.list(
+            filters={"label": [f"ostorlab.universe={self.name}", "ostorlab.queue_name"]}
+        ):
+            labels = typing.cast(
+                dict[str, str], service.attrs["Spec"].get("Labels", {})
+            )
+            queue_name = labels.get("ostorlab.queue_name")
+            keys = {
+                key
+                for key in labels.get(agent_runtime.QUEUE_KEYS_LABEL, "").split(",")
+                if key != ""
+            }
+            if queue_name is not None and len(keys) > 0:
+                queue_keys.setdefault(f"{queue_name}_queue", set()).update(keys)
+        return queue_keys
+
+    def _list_bus_queue_bindings(self) -> dict[str, set[str]]:
+        """Lists the routing keys bound to each queue, empty when the bindings cannot be listed."""
+        try:
+            return typing.cast(mq.LocalRabbitMQ, self._mq_service).list_bindings()
+        except container_exec.ExecError as e:
+            logger.warning("could not list the bus bindings: %s", e)
+            return {}
+
+    def _wait_for_agent_queues(self, queue_keys: dict[str, set[str]]) -> None:
+        """Waits until the agents bound their queues to all their routing keys, so that no message is sent before
+        they listen. An agent declares its queue first, then binds its keys one by one.
+
+        After AGENT_QUEUES_TIMEOUT_SECONDS, it stops waiting and logs the unbound queues.
+        """
+        start_time = time.monotonic()
+        while True:
+            queue_bindings = self._list_bus_queue_bindings()
+            unbound_queue_names = sorted(
+                queue_name
+                for queue_name, keys in queue_keys.items()
+                if keys.issubset(queue_bindings.get(queue_name, set())) is False
+            )
+            if len(unbound_queue_names) == 0:
+                logger.info(
+                    "agent queues bound after %.0f s", time.monotonic() - start_time
+                )
+                return
+            if time.monotonic() - start_time >= AGENT_QUEUES_TIMEOUT_SECONDS:
+                logger.warning(
+                    "agent queues %s not bound after %s s",
+                    unbound_queue_names,
+                    AGENT_QUEUES_TIMEOUT_SECONDS,
+                )
+                return
+            time.sleep(AGENT_QUEUES_CHECK_INTERVAL_SECONDS)
 
     def _list_agent_services(self) -> typing.Iterator[docker_models_services.Service]:
         """List the services of type agents. All agent service must start with agent_."""

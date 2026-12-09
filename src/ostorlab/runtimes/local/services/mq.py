@@ -28,6 +28,17 @@ MQ_MEMORY_LIMIT = 10 * 1024**3
 MQ_READINESS_COMMAND = ["rabbitmq-diagnostics", "-q", "check_port_connectivity"]
 MQ_READINESS_ATTEMPTS = 60
 MQ_READINESS_WAIT_SECONDS = 1
+MQ_LIST_BINDINGS_COMMAND = [
+    "rabbitmqctl",
+    "list_bindings",
+    "-q",
+    "--formatter",
+    "json",
+    "source_name",
+    "destination_name",
+    "destination_kind",
+    "routing_key",
+]
 MQ_ADVANCED_CONF_PATH = "/etc/rabbitmq/advanced.config"
 MQ_RESTORE_SCRIPT = pathlib.Path(__file__).parent / "mq_restore_script.py"
 MQ_RESTORE_SCRIPT_FILE = "ostorlab_mq_restore.py"
@@ -220,6 +231,35 @@ class LocalRabbitMQ:
         except container_exec.ExecError:
             return False
         return True
+
+    def list_bindings(self) -> dict[str, set[str]]:
+        """Lists the routing keys bound to each queue on the exchanges of the vhost, from inside the running MQ
+        container. The bindings of the default exchange are left out.
+
+        Returns:
+            The routing keys by queue name.
+
+        Raises:
+            container_exec.ExecError: When the bindings cannot be listed.
+        """
+        output = container_exec.run(
+            self._docker_client,
+            self._mq_service,
+            MQ_LIST_BINDINGS_COMMAND + ["-p", self.vhost],
+        )
+        try:
+            queue_bindings: dict[str, set[str]] = {}
+            for binding in json.loads(output):
+                if (
+                    binding["source_name"] != ""
+                    and binding["destination_kind"] == "queue"
+                ):
+                    queue_bindings.setdefault(binding["destination_name"], set()).add(
+                        binding["routing_key"]
+                    )
+        except (ValueError, KeyError, TypeError) as e:
+            raise container_exec.ExecError(f"invalid bindings: {e}") from e
+        return queue_bindings
 
     @property
     def is_healthy(self) -> bool:

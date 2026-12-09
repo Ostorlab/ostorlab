@@ -1,5 +1,6 @@
 """Unittest for local runtime."""
 
+import logging
 import typing
 from typing import Any
 
@@ -1587,3 +1588,223 @@ def testLocalRuntimeAreServicesReady_whenServiceCreationFails_raisesWithoutWaiti
         runtime._check_services_healthy()
 
     sleep.assert_not_called()
+
+
+def _scan_runtime(
+    mocker: plugin.MockerFixture, db_engine_path: str
+) -> local_runtime.LocalRuntime:
+    """A local runtime whose services, pre-agents and post-agents are mocked."""
+    mocker.patch.object(models, "ENGINE_URL", db_engine_path)
+    mocker.patch("docker.from_env", return_value=mocker.Mock())
+    runtime = local_runtime.LocalRuntime()
+    for name in [
+        "_create_network",
+        "_start_services",
+        "_check_services_healthy",
+        "_start_pre_agents",
+        "_start_agents",
+        "_start_post_agents",
+        "_update_scan_progress",
+        "_wait_log_streamer",
+    ]:
+        mocker.patch.object(runtime, name)
+    mocker.patch.object(runtime, "_load_snapshot", return_value=None)
+    return runtime
+
+
+def testLocalRuntimeScan_whenGroupHasStreamedInjectAsset_startsItOnceTheAgentQueuesAreBound(
+    mocker: plugin.MockerFixture, db_engine_path: str
+) -> None:
+    """The streamed asset injection starts after the agents are healthy and their queues are bound."""
+    runtime = _scan_runtime(mocker, db_engine_path)
+    streamed_inject_asset_settings = definitions.AgentSettings(
+        key="agent/ostorlab/streamed_inject_asset"
+    )
+    agent_group = definitions.AgentGroupDefinition(
+        agents=[
+            definitions.AgentSettings(key="agent/ostorlab/nmap"),
+            streamed_inject_asset_settings,
+        ]
+    )
+    calls = mocker.Mock()
+    calls.attach_mock(
+        mocker.patch.object(runtime, "_check_agents_healthy", return_value=True),
+        "check_agents_healthy",
+    )
+    mocker.patch.object(
+        runtime,
+        "_list_agent_queue_keys",
+        return_value={"nmap_queue": {"v3.asset.ip.#"}},
+    )
+    calls.attach_mock(
+        mocker.patch.object(runtime, "_wait_for_agent_queues"), "wait_for_queues"
+    )
+    calls.attach_mock(mocker.patch.object(runtime, "_start_agent"), "start_agent")
+
+    runtime.scan(title="test", agent_group_definition=agent_group, assets=None)
+
+    assert calls.mock_calls == [
+        mocker.call.check_agents_healthy(),
+        mocker.call.wait_for_queues({"nmap_queue": {"v3.asset.ip.#"}}),
+        mocker.call.start_agent(streamed_inject_asset_settings, extra_configs=[]),
+        mocker.call.check_agents_healthy(),
+    ]
+
+
+def testLocalRuntimeScan_whenStreamedInjectAssetIsNotHealthy_stopsTheScan(
+    mocker: plugin.MockerFixture, db_engine_path: str
+) -> None:
+    """A streamed asset injection that does not start stops the scan like any other agent."""
+    runtime = _scan_runtime(mocker, db_engine_path)
+    agent_group = definitions.AgentGroupDefinition(
+        agents=[definitions.AgentSettings(key="agent/ostorlab/streamed_inject_asset")]
+    )
+    mocker.patch.object(runtime, "_check_agents_healthy", side_effect=[True, False])
+    mocker.patch.object(runtime, "_list_agent_queue_keys", return_value={})
+    mocker.patch.object(runtime, "_wait_for_agent_queues")
+    mocker.patch.object(runtime, "_start_agent")
+    handle_scan_error_mock = mocker.patch.object(runtime, "_handle_scan_error")
+
+    with pytest.raises(local_runtime.AgentNotHealthy):
+        runtime.scan(title="test", agent_group_definition=agent_group, assets=None)
+
+    handle_scan_error_mock.assert_called_once()
+
+
+def testLocalRuntimeScan_whenGroupHasNoStreamedInjectAsset_doesNotWaitForTheAgentQueues(
+    mocker: plugin.MockerFixture, db_engine_path: str
+) -> None:
+    """Groups without the streamed asset injection start as before."""
+    runtime = _scan_runtime(mocker, db_engine_path)
+    mocker.patch.object(runtime, "_check_agents_healthy", return_value=True)
+    wait_for_queues_mock = mocker.patch.object(runtime, "_wait_for_agent_queues")
+    start_agent_mock = mocker.patch.object(runtime, "_start_agent")
+
+    runtime.scan(title="test", agent_group_definition=_agent_group(), assets=None)
+
+    wait_for_queues_mock.assert_not_called()
+    start_agent_mock.assert_not_called()
+
+
+def testLocalRuntimeStartAgents_whenGroupHasStreamedInjectAsset_doesNotStartIt(
+    mocker: plugin.MockerFixture,
+) -> None:
+    """The streamed asset injection is left out of the agents started first."""
+    mocker.patch("docker.from_env", return_value=mocker.Mock())
+    runtime = local_runtime.LocalRuntime()
+    nmap_settings = definitions.AgentSettings(key="agent/ostorlab/nmap")
+    agent_group = definitions.AgentGroupDefinition(
+        agents=[
+            nmap_settings,
+            definitions.AgentSettings(key="agent/ostorlab/streamed_inject_asset"),
+        ]
+    )
+    start_agent_mock = mocker.patch.object(runtime, "_start_agent")
+
+    runtime._start_agents(agent_group)
+
+    start_agent_mock.assert_called_once_with(nmap_settings, extra_configs=[])
+
+
+def testLocalRuntimeListAgentQueueKeys_always_returnsTheKeysFromTheServiceLabels(
+    mocker: plugin.MockerFixture,
+) -> None:
+    """The keys of each queue come from the labels of the services of the scan, agents without keys are left out."""
+    runtime = local_runtime.LocalRuntime(scan_id=42)
+    docker_client = mocker.MagicMock()
+    runtime._docker_client = docker_client
+    docker_client.services.list.return_value = [
+        mocker.Mock(
+            attrs={
+                "Spec": {
+                    "Labels": {
+                        "ostorlab.queue_name": "nmap",
+                        "ostorlab.queue_keys": "v3.asset.ip.#,v3.asset.domain_name.#",
+                    }
+                }
+            }
+        ),
+        mocker.Mock(
+            attrs={
+                "Spec": {
+                    "Labels": {
+                        "ostorlab.queue_name": "tracker",
+                        "ostorlab.queue_keys": "",
+                    }
+                }
+            }
+        ),
+    ]
+
+    queue_keys = runtime._list_agent_queue_keys()
+
+    assert queue_keys == {"nmap_queue": {"v3.asset.ip.#", "v3.asset.domain_name.#"}}
+    docker_client.services.list.assert_called_once_with(
+        filters={"label": ["ostorlab.universe=42", "ostorlab.queue_name"]}
+    )
+
+
+def testLocalRuntimeWaitForAgentQueues_whenKeysAreBoundLater_returnsOnceAllAreBound(
+    mocker: plugin.MockerFixture,
+) -> None:
+    """A declared queue with only part of its keys bound is waited for."""
+    runtime = local_runtime.LocalRuntime(scan_id=42)
+    sleep_mock = mocker.patch("time.sleep")
+    list_bindings_mock = mocker.patch.object(
+        runtime,
+        "_list_bus_queue_bindings",
+        side_effect=[
+            {"nmap_queue": {"v3.asset.ip.#"}},
+            {"nmap_queue": {"v3.asset.ip.#", "v3.asset.domain_name.#"}},
+        ],
+    )
+
+    runtime._wait_for_agent_queues(
+        {"nmap_queue": {"v3.asset.ip.#", "v3.asset.domain_name.#"}}
+    )
+
+    assert list_bindings_mock.call_count == 2
+    sleep_mock.assert_called_once_with(
+        local_runtime.AGENT_QUEUES_CHECK_INTERVAL_SECONDS
+    )
+
+
+def testLocalRuntimeWaitForAgentQueues_whenAQueueIsNeverBound_stopsWaitingAfterTheTimeout(
+    mocker: plugin.MockerFixture, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The scan goes on after the timeout, the unbound queues are logged."""
+    runtime = local_runtime.LocalRuntime(scan_id=42)
+    mocker.patch("time.sleep")
+    mocker.patch(
+        "time.monotonic",
+        side_effect=[0, 0, local_runtime.AGENT_QUEUES_TIMEOUT_SECONDS],
+    )
+    mocker.patch.object(
+        runtime,
+        "_list_bus_queue_bindings",
+        return_value={"nmap_queue": {"v3.asset.ip.#"}},
+    )
+
+    with caplog.at_level(logging.WARNING):
+        runtime._wait_for_agent_queues(
+            {
+                "nmap_queue": {"v3.asset.ip.#"},
+                "tsunami_queue": {"v3.asset.ip.#"},
+            }
+        )
+
+    assert "agent queues ['tsunami_queue'] not bound after 180 s" in caplog.text
+
+
+def testLocalRuntimeListBusQueueBindings_whenBindingsCannotBeListed_returnsNoBinding(
+    mocker: plugin.MockerFixture,
+) -> None:
+    """A failure to list the bindings counts as no binding yet."""
+    runtime = local_runtime.LocalRuntime(scan_id=42)
+    mq_service = mocker.MagicMock()
+    mq_service.list_bindings.side_effect = container_exec.ExecError("not running")
+    runtime._mq_service = mq_service
+
+    queue_bindings = runtime._list_bus_queue_bindings()
+
+    assert queue_bindings == {}

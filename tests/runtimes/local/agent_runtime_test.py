@@ -1002,3 +1002,57 @@ def testCreateAgentService_always_healthcheckProbesEveryStartIntervalWhileStarti
     assert healthcheck["StartPeriod"] == 60 * 1000000000
     assert healthcheck["StartInterval"] == 2 * 1000000000
     assert healthcheck["Interval"] == 30 * 1000000000
+
+
+def testCreateAgentService_always_labelsTheServiceWithItsQueueKeys(
+    mocker: plugin.MockerFixture,
+) -> None:
+    """The queue keys label holds the routing keys the agent binds, from the in selectors of the group first."""
+    agent_def = agent_definitions.AgentDefinition(
+        name="nmap",
+        mounts=[],
+        mem_limit=None,
+        restart_policy="",
+        open_ports=[],
+        in_selectors=["v3.asset.domain_name"],
+    )
+    mocker.patch(
+        "ostorlab.runtimes.local.agent_runtime.AgentRuntime.create_agent_definition_from_label",
+        return_value=agent_def,
+    )
+    mocker.patch.object(
+        ostorlab.runtimes.definitions.AgentSettings,
+        "container_image",
+        property(container_name_mock),
+    )
+    mocker.patch(
+        "ostorlab.runtimes.local.agent_runtime.AgentRuntime.update_agent_settings",
+        return_value=None,
+    )
+    mocker.patch(
+        "ostorlab.runtimes.local.agent_runtime.AgentRuntime.create_settings_config",
+        return_value=None,
+    )
+    mocker.patch(
+        "ostorlab.runtimes.local.agent_runtime.AgentRuntime.create_definition_config",
+        return_value=None,
+    )
+    docker_client = mocker.MagicMock(spec=docker.DockerClient)
+    agent_settings = definitions.AgentSettings(
+        key="agent/ostorlab/nmap", in_selectors=["v3.asset.ip", "v3.asset.domain_name"]
+    )
+    runtime_agent = agent_runtime.AgentRuntime(
+        agent_settings,
+        "42",
+        docker_client,
+        mq_service=None,
+        redis_service=None,
+        jaeger_service=None,
+        labels={},
+    )
+    runtime_agent.create_agent_service(network_name="test", extra_configs=[])
+
+    labels = docker_client.services.create.call_args.kwargs["labels"]
+    assert (
+        labels[agent_runtime.QUEUE_KEYS_LABEL] == "v3.asset.ip.#,v3.asset.domain_name.#"
+    )
