@@ -13,6 +13,7 @@ import docker.errors
 from ostorlab import configuration_manager
 from ostorlab.agent import definitions as agent_definitions
 from ostorlab.apis import agent_details as agent_details_api
+from ostorlab.apis.runners import agent_store_runner
 from ostorlab.apis.runners import authenticated_runner
 from ostorlab.apis.runners import endpoints
 from ostorlab.apis.runners import public_runner
@@ -38,8 +39,13 @@ def get_details(
     api_key: str | None = None,
     channel: str | None = None,
     api_url: str | None = None,
+    agent_store_url: str | None = None,
+    agent_store_token: str | None = None,
 ) -> dict[str, Any]:
     """Sends an API request with the agent key, and retrieve the agent information.
+
+    When both `agent_store_url` and `agent_store_token` are set, the agent store is asked
+    first; the API is asked when the agent store fails.
 
     Args:
         agent_key: the agent key in the form : agent/org/name
@@ -49,6 +55,8 @@ def get_details(
         channel: the release channel to resolve the latest version from, None meaning
             stable versions.
         api_url: the Ostorlab API GraphQL endpoint, None for the default one.
+        agent_store_url: the agent store GraphQL endpoint, None to ask the API only.
+        agent_store_token: the access token of the agent store, None to ask the API only.
 
     Returns:
         dictionary of the agent information like : name, dockerLocation..
@@ -72,6 +80,16 @@ def get_details(
     request = agent_details_api.AgentDetailsAPIRequest(
         agent_key, use_experimental=use_experimental, channel=channel
     )
+    if agent_store_url is not None and agent_store_token is not None:
+        agent_store_details = _get_agent_store_details(
+            request=request,
+            agent_key=agent_key,
+            agent_store_url=agent_store_url,
+            agent_store_token=agent_store_token,
+        )
+        if agent_store_details is not None:
+            return agent_store_details
+
     response: dict[str, Any] | None
     try:
         response = runner.execute(request)
@@ -100,6 +118,31 @@ def get_details(
     else:
         agent_details = response["data"]["agent"]
         return cast(dict[str, Any], agent_details)
+
+
+def _get_agent_store_details(
+    request: agent_details_api.AgentDetailsAPIRequest,
+    agent_key: str,
+    agent_store_url: str,
+    agent_store_token: str,
+) -> dict[str, Any] | None:
+    """Agent details from the agent store, None when it fails to return them."""
+    runner = agent_store_runner.AgentStoreAPIRunner(
+        access_token=agent_store_token, endpoint=agent_store_url
+    )
+    try:
+        response = runner.execute(request)
+    except base_runner.ResponseError as e:
+        logger.warning(
+            "Agent store failed to return agent %s, asking the API: %s", agent_key, e
+        )
+        return None
+
+    agent_details = (response.get("data") or {}).get("agent")
+    if agent_details is None:
+        logger.warning("Agent store returned no agent %s, asking the API.", agent_key)
+        return None
+    return cast(dict[str, Any], agent_details)
 
 
 def get_definition(
