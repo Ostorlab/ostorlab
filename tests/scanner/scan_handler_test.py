@@ -783,3 +783,112 @@ def testHandleMessages_whenAutoUpdateRunsInTheOfficialDockerImage_neverChecksFor
 
     get_update_mock.assert_not_called()
     runner.execute.assert_called_once()
+
+
+def _build_reservation_handler() -> scan_handler.ScanHandler:
+    state_reporter = scanner_state_reporter.ScannerStateReporter(
+        scanner_id="GGBD-DJJD-DKJK-DJDD",
+        hostname="test-host",
+        ip="192.168.0.1",
+    )
+    return scan_handler.ScanHandler(state_reporter=state_reporter)
+
+
+def _build_unknown_agent_store_field_error() -> base_runner.ResponseError:
+    return base_runner.ResponseError(
+        'Response status code is 400: {"errors":[{"message":"Cannot query field '
+        "'agentStoreToken' on type 'ScanType'.\"}]}",
+        status_code=400,
+    )
+
+
+def _build_locked_answer(scan: dict[str, Any]) -> dict[str, Any]:
+    return {"data": {"updateScan": {"success": True, "scan": scan}}}
+
+
+def testReserveSingleScan_whenScannerApiServesAgentStoreFields_returnsThemWithTheScan(
+    mocker: plugin.MockerFixture,
+) -> None:
+    """The reserved scan carries the agent store access that the scan start reads."""
+    runner = mocker.MagicMock()
+    runner.execute.return_value = _build_locked_answer(
+        {
+            "id": 42,
+            "progress": "locked",
+            "agentStoreToken": "header.claims.signature",
+            "agentStoreUrl": "https://agent-store.example.com",
+        }
+    )
+    handler = _build_reservation_handler()
+
+    result = handler._reserve_single_scan(runner, [{"id": 42}])
+
+    assert result is not None
+    assert result["agentStoreToken"] == "header.claims.signature"
+    assert result["agentStoreUrl"] == "https://agent-store.example.com"
+    runner.execute.assert_called_once()
+    assert "agentStoreToken" in runner.execute.call_args.kwargs["request"].query
+
+
+def testReserveSingleScan_whenScannerApiDoesNotKnowAgentStoreFields_reservesWithoutThem(
+    mocker: plugin.MockerFixture,
+) -> None:
+    """An older scanner API refuses the fields: the same scan is reserved again without them."""
+    runner = mocker.MagicMock()
+    runner.execute.side_effect = [
+        _build_unknown_agent_store_field_error(),
+        _build_locked_answer({"id": 42, "progress": "locked"}),
+    ]
+    handler = _build_reservation_handler()
+
+    result = handler._reserve_single_scan(runner, [{"id": 42}])
+
+    assert result == {"id": 42, "progress": "locked"}
+    first_request, second_request = (
+        call.kwargs["request"] for call in runner.execute.call_args_list
+    )
+    assert "agentStoreToken" in first_request.query
+    assert "agentStore" not in second_request.query
+    assert json.loads(first_request.data["variables"]) == json.loads(
+        second_request.data["variables"]
+    )
+
+
+def testReserveSingleScan_afterScannerApiRefusedAgentStoreFields_neverAsksForThemAgain(
+    mocker: plugin.MockerFixture,
+) -> None:
+    """The process remembers the older scanner API and sends one request per later reservation."""
+    runner = mocker.MagicMock()
+    runner.execute.side_effect = [
+        _build_unknown_agent_store_field_error(),
+        _build_locked_answer({"id": 42, "progress": "locked"}),
+        _build_locked_answer({"id": 99, "progress": "locked"}),
+    ]
+    handler = _build_reservation_handler()
+    handler._reserve_single_scan(runner, [{"id": 42}])
+
+    result = handler._reserve_single_scan(runner, [{"id": 99}])
+
+    assert result == {"id": 99, "progress": "locked"}
+    assert runner.execute.call_count == 3
+    assert "agentStore" not in runner.execute.call_args.kwargs["request"].query
+
+
+def testReserveSingleScan_whenOtherResponseError_doesNotRetryWithoutAgentStoreFields(
+    mocker: plugin.MockerFixture,
+) -> None:
+    """Any other error moves on to the next scan and keeps asking for the agent store fields."""
+    mocker.patch("random.shuffle", return_value=None)
+    runner = mocker.MagicMock()
+    runner.execute.side_effect = [
+        base_runner.ResponseError("Response errors: not authorized"),
+        _build_locked_answer({"id": 99, "progress": "locked"}),
+    ]
+    handler = _build_reservation_handler()
+
+    result = handler._reserve_single_scan(runner, [{"id": 42}, {"id": 99}])
+
+    assert result == {"id": 99, "progress": "locked"}
+    assert runner.execute.call_count == 2
+    for call in runner.execute.call_args_list:
+        assert "agentStoreToken" in call.kwargs["request"].query
