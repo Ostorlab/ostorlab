@@ -2116,7 +2116,7 @@ def _add_api_responses(httpx_mock: pytest_httpx.HTTPXMock) -> None:
 def _start_scan_installing_agent(
     mocker: plugin.MockerFixture, scan_fields: dict[str, object]
 ) -> mock.MagicMock:
-    docker_client = mocker.MagicMock()
+    docker_client = mock.MagicMock()
     docker_client.api.pull.return_value = iter([])
     mocker.patch(
         "ostorlab.scanner.callbacks._connect_containers_registry",
