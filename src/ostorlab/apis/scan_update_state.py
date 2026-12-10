@@ -5,6 +5,18 @@ from typing import Any
 
 from ostorlab.apis import request
 
+AGENT_STORE_FIELDS = ("agentStoreToken", "agentStoreUrl")
+AGENT_STORE_FIELDS_PLACEHOLDER = "{agent_store_fields}"
+UNKNOWN_FIELD_ERROR = "Cannot query field"
+
+
+def is_unknown_agent_store_field_error(error: Exception) -> bool:
+    """Tells whether the scanner API refused a request because it does not know the agent store fields of a scan."""
+    message = str(error)
+    return UNKNOWN_FIELD_ERROR in message and any(
+        field in message for field in AGENT_STORE_FIELDS
+    )
+
 
 class ScanUpdateStateAPIRequest(request.APIRequest):
     """State update mutation API request."""
@@ -15,16 +27,18 @@ class ScanUpdateStateAPIRequest(request.APIRequest):
         progress: str,
         full_details: bool = False,
         scanner_id: str | None = None,
+        with_agent_store: bool = True,
     ) -> None:
         self._scan_id = scan_id
         self._progress = progress
         self._full_details = full_details
         self._scanner_id = scanner_id
+        self._with_agent_store = with_agent_store
 
     @property
     def query(self) -> str:
         if self._full_details is True:
-            return """
+            query = """
             mutation UpdateScanState($scanId: Int!, $progress: String!, $scannerId: String) {
               updateScan(scanId: $scanId, progress: $progress, scannerId: $scannerId) {
                 success
@@ -35,6 +49,7 @@ class ScanUpdateStateAPIRequest(request.APIRequest):
                   progress
                   useExperimentalAgents
                   channel
+                  {agent_store_fields}
                   asset {
                     __typename
                     ... on UrlAssetType { urls apiSchema apiSchemaUrl }
@@ -181,6 +196,10 @@ class ScanUpdateStateAPIRequest(request.APIRequest):
               }
             }
             """
+            agent_store_fields = (
+                " ".join(AGENT_STORE_FIELDS) if self._with_agent_store is True else ""
+            )
+            return query.replace(AGENT_STORE_FIELDS_PLACEHOLDER, agent_store_fields)
         else:
             return """
             mutation UpdateScanState($scanId: Int!, $progress: String!, $scannerId: String) {

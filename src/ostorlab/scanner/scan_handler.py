@@ -86,6 +86,7 @@ class ScanHandler:
             retry_wait if retry_wait is not None else SCANNER_RETRY_WAIT
         )
         self._docker_client = docker.from_env()
+        self._scanner_api_serves_agent_store = True
 
     def close(self) -> None:
         self._docker_client.close()
@@ -236,14 +237,7 @@ class ScanHandler:
             logger.debug("Attempting to reserve candidate scan ID: %s...", candidate_id)
 
             try:
-                reserve_response = runner.execute(
-                    request=scan_update_state.ScanUpdateStateAPIRequest(
-                        scan_id=candidate_id,
-                        progress="locked",
-                        full_details=True,
-                        scanner_id=self._state_reporter.scanner_id,
-                    )
-                )
+                reserve_response = self._lock_scan(runner=runner, scan_id=candidate_id)
                 data = reserve_response.get("data") or {}
                 reserve_data = data.get("updateScan") or {}
 
@@ -263,6 +257,43 @@ class ScanHandler:
 
         logger.info("Exhausted scan list. Could not reserve any scans.")
         return None
+
+    def _lock_scan(
+        self, runner: scanner_runner.ScannerAPIRunner, scan_id: int
+    ) -> dict[str, Any]:
+        """Locks the scan and returns its details, with its agent store access when the scanner API serves it.
+
+        A scanner API that does not know the agent store fields refuses the whole request without locking the scan:
+        the same request is sent again without them, and every later reservation of the process leaves them out.
+        """
+        if self._scanner_api_serves_agent_store is True:
+            try:
+                return runner.execute(
+                    request=self._build_lock_request(
+                        scan_id=scan_id, with_agent_store=True
+                    )
+                )
+            except base_runner.ResponseError as e:
+                if scan_update_state.is_unknown_agent_store_field_error(e) is False:
+                    raise
+                logger.info(
+                    "The scanner API does not serve the agent store access of scans, reserving scans without it."
+                )
+                self._scanner_api_serves_agent_store = False
+        return runner.execute(
+            request=self._build_lock_request(scan_id=scan_id, with_agent_store=False)
+        )
+
+    def _build_lock_request(
+        self, scan_id: int, with_agent_store: bool
+    ) -> scan_update_state.ScanUpdateStateAPIRequest:
+        return scan_update_state.ScanUpdateStateAPIRequest(
+            scan_id=scan_id,
+            progress="locked",
+            full_details=True,
+            scanner_id=self._state_reporter.scanner_id,
+            with_agent_store=with_agent_store,
+        )
 
     def _trigger_scan_with_rollback(
         self,

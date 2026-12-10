@@ -3,7 +3,10 @@
 import json
 import re
 
+import pytest
+
 from ostorlab.apis import scan_update_state
+from ostorlab.apis.runners import runner
 
 
 def testScanUpdateStateAPIRequest_whenMinimal_queryContainsUpdateScanStateMutation() -> (
@@ -241,3 +244,97 @@ def testScanUpdateStateAPIRequest_whenMinimal_queryDoesNotContainChannel() -> No
 
     assert api_request.query is not None
     assert re.search(r"\bchannel\b", api_request.query) is None
+
+
+def testScanUpdateStateAPIRequest_whenFullDetails_queryContainsAgentStoreFieldsOnScan() -> (
+    None
+):
+    """The reservation asks for the agent store access of the scan, which the scan start reads."""
+    api_request = scan_update_state.ScanUpdateStateAPIRequest(
+        scan_id=1, progress="locked", full_details=True
+    )
+
+    query = api_request.query
+
+    scan_selection, agent_group_selection = query.split("agentGroup {")
+    assert re.search(r"\bagentStoreToken\b", scan_selection) is not None
+    assert re.search(r"\bagentStoreUrl\b", scan_selection) is not None
+    assert "agentStore" not in agent_group_selection
+    assert "{agent_store_fields}" not in query
+
+
+def testScanUpdateStateAPIRequest_whenWithoutAgentStore_queryKeepsEveryOtherField() -> (
+    None
+):
+    """Without the agent store fields, the reservation is the query that older scanner APIs serve."""
+    with_agent_store = scan_update_state.ScanUpdateStateAPIRequest(
+        scan_id=1, progress="locked", full_details=True
+    ).query
+
+    without_agent_store = scan_update_state.ScanUpdateStateAPIRequest(
+        scan_id=1, progress="locked", full_details=True, with_agent_store=False
+    ).query
+
+    assert "agentStore" not in without_agent_store
+    assert "{agent_store_fields}" not in without_agent_store
+    assert without_agent_store.split() == [
+        word
+        for word in with_agent_store.split()
+        if word.startswith("agentStore") is False
+    ]
+
+
+def testScanUpdateStateAPIRequest_whenMinimal_queryDoesNotContainAgentStoreFields() -> (
+    None
+):
+    """The progress updates do not ask for the agent store access."""
+    api_request = scan_update_state.ScanUpdateStateAPIRequest(
+        scan_id=1, progress="not_started"
+    )
+
+    query = api_request.query
+
+    assert "agentStore" not in query
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        runner.ResponseError(
+            'Response status code is 400: {"errors":[{"message":"Cannot query field '
+            '\'agentStoreToken\' on type \'ScanType\'.","locations":[{"line":11,"column":19}]}]}',
+            status_code=400,
+        ),
+        runner.ResponseError(
+            "Response errors: Cannot query field 'agentStoreUrl' on type 'ScanType'."
+        ),
+    ],
+)
+def testIsUnknownAgentStoreFieldError_whenScannerApiDoesNotKnowTheFields_returnsTrue(
+    error: runner.ResponseError,
+) -> None:
+    """Both the HTTP 400 validation answer and a GraphQL error in a 200 answer are recognized."""
+    is_unknown = scan_update_state.is_unknown_agent_store_field_error(error)
+
+    assert is_unknown is True
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        runner.ResponseError(
+            "Response errors: Cannot query field 'channel' on type 'ScanType'."
+        ),
+        runner.ResponseError("Response errors: not authorized"),
+        runner.ResponseError(
+            "Response status code is 502: Bad Gateway", status_code=502
+        ),
+    ],
+)
+def testIsUnknownAgentStoreFieldError_whenOtherError_returnsFalse(
+    error: runner.ResponseError,
+) -> None:
+    """Other errors are not taken for an older scanner API."""
+    is_unknown = scan_update_state.is_unknown_agent_store_field_error(error)
+
+    assert is_unknown is False
