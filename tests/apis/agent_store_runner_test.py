@@ -62,12 +62,13 @@ def testAgentStoreRunnerExecute_whenTokenRejected_raisesUnauthorizedError(
     [
         httpx.Response(503, text="Service Unavailable"),
         httpx.Response(200, text="<html>Not GraphQL</html>"),
+        httpx.Response(200, json=["not", "a", "graphql", "response"]),
         httpx.Response(
             200,
             json={"data": {"agent": None}, "errors": [{"message": "Agent not found."}]},
         ),
     ],
-    ids=["serverError", "notJson", "graphqlError"],
+    ids=["serverError", "notJson", "notGraphqlResponse", "graphqlError"],
 )
 def testAgentStoreRunnerExecute_whenResponseIsAnError_raisesResponseError(
     httpx_mock: pytest_httpx.HTTPXMock, agent_store_response: httpx.Response

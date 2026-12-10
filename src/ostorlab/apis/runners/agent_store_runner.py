@@ -84,13 +84,14 @@ class AgentStoreAPIRunner(runner.APIRunner):
                 status_code=response.status_code,
             )
         try:
-            data: dict[str, Any] = response.json()
+            data = response.json()
         except ValueError as e:
             raise runner.ResponseError(f"Response is not JSON: {e}") from e
+        if not isinstance(data, dict):
+            raise runner.ResponseError(f"Response is not a GraphQL response: {data!r}")
         errors = data.get("errors")
-        if errors is not None and isinstance(errors, list):
-            error = errors[0].get("message")
-            raise runner.ResponseError(f"Response errors: {error}")
+        if isinstance(errors, list) and len(errors) > 0:
+            raise runner.ResponseError(f"Response errors: {errors}")
         return data
 
     def _sent_request(
