@@ -24,6 +24,7 @@ def testSerializeAndDeserialize_whenCreatedWithValidData_returnsEquivalentMessag
     argument.arg_name = "package_name"
     argument.arg_value.append("com.test.android")
     message.device_session_token = "5f8c7a2e-1b3d-4e6f-9a0b-1c2d3e4f5a6b"
+    message.hub_interface = "wg-54000-229610"
 
     serialized = message.SerializeToString()
     deserialized = device_pb2.Message()
@@ -43,6 +44,7 @@ def testSerializeAndDeserialize_whenCreatedWithValidData_returnsEquivalentMessag
     assert len(deserialized.args) == 1
     assert deserialized.args[0].arg_name == "package_name"
     assert deserialized.device_session_token == "5f8c7a2e-1b3d-4e6f-9a0b-1c2d3e4f5a6b"
+    assert deserialized.hub_interface == "wg-54000-229610"
 
 
 def testCreate_whenDeviceSessionTokenNotSet_doesNotHaveDeviceSessionTokenField() -> (
@@ -54,6 +56,13 @@ def testCreate_whenDeviceSessionTokenNotSet_doesNotHaveDeviceSessionTokenField()
     assert message.HasField("device_session_token") is False
 
 
+def testCreate_whenHubInterfaceNotSet_doesNotHaveHubInterfaceField() -> None:
+    message = device_pb2.Message()
+    message.device_id = "939AX05RHG"
+
+    assert message.HasField("hub_interface") is False
+
+
 def testSerializeAndDeserialize_whenEmpty_returnsEmptyMessage() -> None:
     message = device_pb2.Message()
 
@@ -63,4 +72,5 @@ def testSerializeAndDeserialize_whenEmpty_returnsEmptyMessage() -> None:
 
     assert deserialized.device_id == ""
     assert deserialized.HasField("device_session_token") is False
+    assert deserialized.HasField("hub_interface") is False
     assert len(deserialized.args) == 0
