@@ -45,23 +45,24 @@ class AddScannerStateAPIRequest(request.APIRequest):
         Returns:
               The variables dict to add the scanner state.
         """
+        scanner_state: dict[str, Any] = {
+            "scannerUuid": self._state.scanner_id,
+            "scanId": self._state.scan_id,
+            "hostname": self._state.hostname,
+            "ipAddress": self._state.ip,
+            "memoryLoad": self._state.memory_load,
+            "totalMemory": self._state.total_memory,
+            "cpuLoad": self._state.cpu_load,
+            "totalCpu": self._state.total_cpu,
+            "diskUsage": self._state.disk_usage,
+            "totalDisk": self._state.total_disk,
+        }
+        if self._state.oxo_version is not None:
+            scanner_state["oxoVersion"] = self._state.oxo_version
+        if self._state.public_key_fingerprint is not None:
+            scanner_state["publicKeyFingerprint"] = self._state.public_key_fingerprint
         data = {
             "query": self.query,
-            "variables": json.dumps(
-                {
-                    "scannerState": {
-                        "scannerUuid": self._state.scanner_id,
-                        "scanId": self._state.scan_id,
-                        "hostname": self._state.hostname,
-                        "ipAddress": self._state.ip,
-                        "memoryLoad": self._state.memory_load,
-                        "totalMemory": self._state.total_memory,
-                        "cpuLoad": self._state.cpu_load,
-                        "totalCpu": self._state.total_cpu,
-                        "diskUsage": self._state.disk_usage,
-                        "totalDisk": self._state.total_disk,
-                    }
-                }
-            ),
+            "variables": json.dumps({"scannerState": scanner_state}),
         }
         return data

@@ -140,3 +140,5 @@ class ScannerState:
     ip: Optional[str]
     disk_usage: float = 0.0
     total_disk: int = 0
+    oxo_version: str | None = None
+    public_key_fingerprint: str | None = None

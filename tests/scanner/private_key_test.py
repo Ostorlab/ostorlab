@@ -1,5 +1,7 @@
 """Unit tests for the scanner private key."""
 
+import hashlib
+
 import pytest
 
 from ostorlab.scanner import private_key
@@ -18,6 +20,16 @@ def testLoad_whenKeyIsValid_shouldReturnTheEncodedX25519Key() -> None:
 
     assert key.private_bytes_raw() == RFC7748_PRIVATE_KEY
     assert key.public_key().public_bytes_raw() == RFC7748_PUBLIC_KEY
+
+
+def testPublicKeyFingerprint_whenKeyIsLoaded_shouldReturnTheSha256PrefixOfItsPublicKey() -> (
+    None
+):
+    key = private_key.load(ENCODED_RFC7748_PRIVATE_KEY)
+
+    fingerprint = private_key.public_key_fingerprint(key)
+
+    assert fingerprint == hashlib.sha256(RFC7748_PUBLIC_KEY).hexdigest()[:16]
 
 
 @pytest.mark.parametrize(

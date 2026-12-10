@@ -312,6 +312,9 @@ def scanner(
         ip=ip.get_ip(),
         reporting_engine_api_key=api_key,
         api_url=api_url,
+        public_key_fingerprint=None
+        if private_key is None
+        else scanner_private_key.public_key_fingerprint(private_key),
     )
     preserved_files = [] if file_handler is None else [file_handler.stream]
     run_context: contextlib.AbstractContextManager[object] = (

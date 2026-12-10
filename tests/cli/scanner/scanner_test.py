@@ -1,5 +1,6 @@
 """Unit tests for the ostorlab scanner subcommand."""
 
+import hashlib
 import inspect
 import logging
 import os
@@ -28,6 +29,9 @@ _FETCH_RUNNER_TARGET = (
     "ostorlab.cli.scanner.scanner.authenticated_runner.AuthenticatedAPIRunner"
 )
 _ENCODED_PRIVATE_KEY = "oxo-sk-dwdtCnMYpX08FsFyUbJmRd9ML4frwJkqsXf7pR25LCo"
+_PUBLIC_KEY_FINGERPRINT = hashlib.sha256(
+    bytes.fromhex("8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a")
+).hexdigest()[:16]
 
 
 def _remove_scanner_file_handlers() -> None:
@@ -235,6 +239,7 @@ def testScannerCommandInvocation_whenApiKeyProvided_passesItToStateReporter(
         ip=mocker.ANY,
         reporting_engine_api_key="reporting-engine-api-key",
         api_url=None,
+        public_key_fingerprint=None,
     )
 
 
@@ -918,3 +923,32 @@ def testScannerCommandInvocation_whenPrivateKeyIsInvalid_shouldExitWithErrorWith
     assert "Invalid value for '--private-key'" in result.output
     assert "oxo-sk-" in result.output
     assert "dwdtCnMYpX08FsFyUbJmRd9ML4fr" not in result.output
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="does not run on windows")
+def testScannerCommandInvocation_whenPrivateKeyProvided_shouldReportItsPublicKeyFingerprint(
+    mocker: plugin.MockerFixture,
+) -> None:
+    """The state reporter receives the fingerprint of the --private-key public key."""
+    mocker.patch("ostorlab.cli.scanner.scanner.start_scanner")
+    state_reporter_mock = mocker.patch(
+        "ostorlab.cli.scanner.scanner.scanner_state_reporter.ScannerStateReporter"
+    )
+
+    result = click_testing.CliRunner().invoke(
+        rootcli.rootcli,
+        [
+            "scanner",
+            "--no-daemon",
+            "--scanner-id",
+            "11226DS",
+            "--private-key",
+            _ENCODED_PRIVATE_KEY,
+        ],
+    )
+
+    assert result.exit_code == 0
+    assert (
+        state_reporter_mock.call_args.kwargs["public_key_fingerprint"]
+        == _PUBLIC_KEY_FINGERPRINT
+    )

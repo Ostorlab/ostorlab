@@ -1,9 +1,12 @@
 """Reporter logic to read the scanner state periodically and send it to the backend."""
 
+import dataclasses
+from importlib import metadata
 from typing import Optional
 
 from ostorlab.apis import add_scanner_state
 from ostorlab.apis.runners import authenticated_runner
+from ostorlab.apis.runners import runner as api_runner
 from ostorlab.utils import definitions
 
 
@@ -17,6 +20,7 @@ class ScannerStateReporter:
         ip: Optional[str],
         reporting_engine_api_key: str | None = None,
         api_url: str | None = None,
+        public_key_fingerprint: str | None = None,
     ) -> None:
         self._scanner_id = scanner_id
         self.scan_id: Optional[int] = None
@@ -24,6 +28,8 @@ class ScannerStateReporter:
         self._ip = ip
         self._reporting_engine_api_key = reporting_engine_api_key
         self._api_url = api_url
+        self._public_key_fingerprint = public_key_fingerprint
+        self._reports_version = True
 
     @property
     def scanner_id(self) -> str:
@@ -69,6 +75,24 @@ class ScannerStateReporter:
         _ = runner.execute(add_scanner_state.AddScannerStateAPIRequest(state=state))
 
     def report(self) -> None:
-        """Capture the current state of the scanner and persist it."""
+        """Capture the current state of the scanner and persist it.
+
+        Stops sending the oxo version and key fingerprint once the Reporting Engine rejects them as unknown fields.
+        """
         state = self._capture_state()
-        self._report_state(state)
+        if self._reports_version is False:
+            self._report_state(state)
+            return
+        try:
+            self._report_state(
+                dataclasses.replace(
+                    state,
+                    oxo_version=metadata.version("ostorlab"),
+                    public_key_fingerprint=self._public_key_fingerprint,
+                )
+            )
+        except api_runner.ResponseError as e:
+            if "Unknown field" not in str(e) and "is not defined by type" not in str(e):
+                raise
+            self._reports_version = False
+            self._report_state(state)

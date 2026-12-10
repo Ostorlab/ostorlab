@@ -1,9 +1,35 @@
 """Testing module for the scanner state reporter class."""
 
-import pytest_mock
+import json
+from importlib import metadata
+from urllib import parse
 
+import httpx
+import pytest
+import pytest_mock
+from pytest_httpx import HTTPXMock
+
+from ostorlab.apis.runners import runner
 from ostorlab.utils import scanner_state_reporter
 from ostorlab.utils.definitions import ScannerState
+
+GRAPHQL_ENDPOINT = "https://re.example.com/apis/graphql"
+STATE_REPORTED_RESPONSE = {
+    "data": {
+        "addScannerState": {
+            "scannerState": {"scanId": 1, "scanner": {"id": "1"}},
+        }
+    }
+}
+GRAPHQL_CORE_2_UNKNOWN_FIELD_ERROR = (
+    'Variable "$scannerState" got invalid value {"oxoVersion": "1.0.0"}.\n'
+    'In field "oxoVersion": Unknown field.\n'
+    'In field "publicKeyFingerprint": Unknown field.'
+)
+GRAPHQL_CORE_3_UNKNOWN_FIELD_ERROR = (
+    "Variable '$scannerState' got invalid value {'oxoVersion': '1.0.0'}; "
+    "Field 'oxoVersion' is not defined by type 'ScannerStateInputType'."
+)
 
 
 class Memory:
@@ -41,6 +67,7 @@ def testReportMethod_whenCalled_updateValuesCorrectly(
         ip="",
         disk_usage=50.0,
         total_disk=100,
+        oxo_version=metadata.version("ostorlab"),
     )
     report = scanner_state_reporter.ScannerStateReporter(
         scanner_id="GGBD-DJJD-DKJK-DJDD",
@@ -66,3 +93,134 @@ def testScannerIdProperty_whenAccessed_returnsConstructorValue() -> None:
     )
 
     assert report.scanner_id == "GGBD-DJJD-DKJK-DJDD"
+
+
+def _reported_scanner_states(httpx_mock: HTTPXMock) -> list[dict[str, object]]:
+    return [
+        json.loads(parse.parse_qs(request.content.decode())["variables"][0])[
+            "scannerState"
+        ]
+        for request in httpx_mock.get_requests()
+    ]
+
+
+@pytest.fixture(name="psutil_state")
+def fixture_psutil_state(mocker: pytest_mock.MockerFixture) -> None:
+    mocker.patch("psutil.cpu_percent", return_value=10)
+    mocker.patch("psutil.cpu_count", return_value=10)
+    mocker.patch("psutil.virtual_memory", return_value=Memory())
+    mocker.patch("psutil.disk_usage", return_value=Disk())
+
+
+@pytest.mark.usefixtures("psutil_state")
+def testReport_whenPublicKeyFingerprintIsSet_shouldSendOxoVersionAndFingerprint(
+    httpx_mock: HTTPXMock,
+) -> None:
+    httpx_mock.add_response(url=GRAPHQL_ENDPOINT, json=STATE_REPORTED_RESPONSE)
+    reporter = scanner_state_reporter.ScannerStateReporter(
+        scanner_id="GGBD-DJJD-DKJK-DJDD",
+        hostname="scanner-host",
+        ip="10.0.0.1",
+        reporting_engine_api_key="reporting-engine-api-key",
+        api_url=GRAPHQL_ENDPOINT,
+        public_key_fingerprint="0123456789abcdef",
+    )
+
+    reporter.report()
+
+    reported_states = _reported_scanner_states(httpx_mock)
+    assert len(reported_states) == 1
+    assert reported_states[0]["oxoVersion"] == metadata.version("ostorlab")
+    assert reported_states[0]["publicKeyFingerprint"] == "0123456789abcdef"
+
+
+@pytest.mark.usefixtures("psutil_state")
+def testReport_whenNoPublicKeyFingerprint_shouldSendOxoVersionWithoutFingerprint(
+    httpx_mock: HTTPXMock,
+) -> None:
+    httpx_mock.add_response(url=GRAPHQL_ENDPOINT, json=STATE_REPORTED_RESPONSE)
+    reporter = scanner_state_reporter.ScannerStateReporter(
+        scanner_id="GGBD-DJJD-DKJK-DJDD",
+        hostname="scanner-host",
+        ip="10.0.0.1",
+        reporting_engine_api_key="reporting-engine-api-key",
+        api_url=GRAPHQL_ENDPOINT,
+    )
+
+    reporter.report()
+
+    reported_states = _reported_scanner_states(httpx_mock)
+    assert len(reported_states) == 1
+    assert reported_states[0]["oxoVersion"] == metadata.version("ostorlab")
+    assert "publicKeyFingerprint" not in reported_states[0]
+
+
+@pytest.mark.usefixtures("psutil_state")
+@pytest.mark.parametrize(
+    ("status_code", "error_message"),
+    [
+        (400, GRAPHQL_CORE_2_UNKNOWN_FIELD_ERROR),
+        (200, GRAPHQL_CORE_3_UNKNOWN_FIELD_ERROR),
+    ],
+)
+def testReport_whenReportingEngineRejectsCapabilityFields_shouldReportWithoutThemFromThenOn(
+    httpx_mock: HTTPXMock, status_code: int, error_message: str
+) -> None:
+    httpx_mock.add_response(
+        url=GRAPHQL_ENDPOINT,
+        status_code=status_code,
+        json={"errors": [{"message": error_message}]},
+    )
+    httpx_mock.add_response(url=GRAPHQL_ENDPOINT, json=STATE_REPORTED_RESPONSE)
+    httpx_mock.add_response(url=GRAPHQL_ENDPOINT, json=STATE_REPORTED_RESPONSE)
+    reporter = scanner_state_reporter.ScannerStateReporter(
+        scanner_id="GGBD-DJJD-DKJK-DJDD",
+        hostname="scanner-host",
+        ip="10.0.0.1",
+        reporting_engine_api_key="reporting-engine-api-key",
+        api_url=GRAPHQL_ENDPOINT,
+        public_key_fingerprint="0123456789abcdef",
+    )
+
+    reporter.report()
+    reporter.report()
+
+    reported_states = _reported_scanner_states(httpx_mock)
+    assert len(reported_states) == 3
+    assert reported_states[0]["publicKeyFingerprint"] == "0123456789abcdef"
+    assert all(
+        "oxoVersion" not in state and "publicKeyFingerprint" not in state
+        for state in reported_states[1:]
+    )
+    assert all(state["hostname"] == "scanner-host" for state in reported_states)
+
+
+@pytest.mark.usefixtures("psutil_state")
+def testReport_whenReportingEngineRejectsStateForAnotherReason_shouldRaiseWithoutRetrying(
+    httpx_mock: HTTPXMock,
+) -> None:
+    httpx_mock.add_response(
+        url=GRAPHQL_ENDPOINT,
+        status_code=httpx.codes.BAD_REQUEST,
+        json={
+            "errors": [
+                {
+                    "message": 'Variable "$scannerState" got invalid value '
+                    '{"oxoVersion": "1.0.0"}.\nIn field "scannerUuid": Expected type "UUID".'
+                }
+            ]
+        },
+    )
+    reporter = scanner_state_reporter.ScannerStateReporter(
+        scanner_id="GGBD-DJJD-DKJK-DJDD",
+        hostname="scanner-host",
+        ip="10.0.0.1",
+        reporting_engine_api_key="reporting-engine-api-key",
+        api_url=GRAPHQL_ENDPOINT,
+        public_key_fingerprint="0123456789abcdef",
+    )
+
+    with pytest.raises(runner.ResponseError):
+        reporter.report()
+
+    assert len(httpx_mock.get_requests()) == 1
