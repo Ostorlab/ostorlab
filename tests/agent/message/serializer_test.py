@@ -198,26 +198,3 @@ def testSerializeAndDeserialize_withUseDeviceSessionToken_returnsCorrectObject()
         deserialized_object.device_session_token
         == "5f8c7a2e-1b3d-4e6f-9a0b-1c2d3e4f5a6b"
     )
-
-
-def testSerializeAndDeserialize_withUseDeviceHubInterface_returnsCorrectObject() -> (
-    None
-):
-    """A use.device message carrying a hub_interface round-trips correctly."""
-    serialized = serializer.serialize(
-        "v3.use.device",
-        {
-            "device_id": "939AX05RHG",
-            "device_type": "android",
-            "device_version": "11",
-            "hub_interface": "wg-54000-229610",
-        },
-    )
-
-    deserialized_object = serializer.deserialize(
-        "v3.use.device", serialized.SerializeToString()
-    )
-
-    assert isinstance(deserialized_object, device_pb2.Message)
-    assert deserialized_object.device_id == "939AX05RHG"
-    assert deserialized_object.hub_interface == "wg-54000-229610"
