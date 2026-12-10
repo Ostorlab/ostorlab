@@ -16,6 +16,7 @@ from typing import NoReturn
 from typing import cast
 
 import click
+from cryptography.hazmat.primitives.asymmetric import x25519
 
 from ostorlab.cli import types as cli_types
 
@@ -40,6 +41,7 @@ from ostorlab.cli import console as cli_console
 from ostorlab.cli import input_validators
 from ostorlab.cli.rootcli import rootcli
 from ostorlab.runtimes import definitions
+from ostorlab.scanner import private_key as scanner_private_key
 from ostorlab.scanner import scan_handler
 from ostorlab.utils import ip
 from ostorlab.utils import scanner_state_reporter
@@ -178,6 +180,19 @@ def _configure_gcp_logging(gcp_logging_credential: str | None, scanner_id: str) 
     logger.info("Cloud Logging configured for scanner %s.", scanner_id)
 
 
+def _load_private_key(
+    unused_ctx: click.core.Context,
+    unused_param: click.Parameter,
+    value: str | None,
+) -> x25519.X25519PrivateKey | None:
+    if value is None:
+        return None
+    try:
+        return scanner_private_key.load(value)
+    except scanner_private_key.InvalidPrivateKeyError as e:
+        raise click.BadParameter(str(e)) from None
+
+
 def _start_periodic_persist_state(
     state_reporter: scanner_state_reporter.ScannerStateReporter,
 ) -> NoReturn:
@@ -243,6 +258,14 @@ def _start_periodic_persist_state(
     required=False,
     callback=input_validators.validate_endpoint_url,
 )
+@click.option(
+    "--private-key",
+    help="Scanner private key (oxo-sk-...) used to decrypt the secret arguments of its scans.",
+    envvar="OXO_SCANNER_PRIVATE_KEY",
+    show_envvar=True,
+    required=False,
+    callback=_load_private_key,
+)
 @click.pass_context
 def scanner(
     ctx: click.core.Context,
@@ -256,6 +279,7 @@ def scanner(
     snapshot_service_account: str | None,
     api_url: str | None = None,
     scanner_url: str | None = None,
+    private_key: x25519.X25519PrivateKey | None = None,
 ) -> None:
     """Oxo scanner enables running custom instances of scanners.
     Scanner polls the API to receive start scan messages.\n
