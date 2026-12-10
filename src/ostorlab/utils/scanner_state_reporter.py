@@ -30,6 +30,10 @@ class ScannerStateReporter:
         self._api_url = api_url
         self._public_key_fingerprint = public_key_fingerprint
         self._reports_version = True
+        try:
+            self._oxo_version: str | None = metadata.version("ostorlab")
+        except metadata.PackageNotFoundError:
+            self._oxo_version = None
 
     @property
     def scanner_id(self) -> str:
@@ -87,7 +91,7 @@ class ScannerStateReporter:
             self._report_state(
                 dataclasses.replace(
                     state,
-                    oxo_version=metadata.version("ostorlab"),
+                    oxo_version=self._oxo_version,
                     public_key_fingerprint=self._public_key_fingerprint,
                 )
             )

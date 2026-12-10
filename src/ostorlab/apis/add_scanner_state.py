@@ -45,7 +45,7 @@ class AddScannerStateAPIRequest(request.APIRequest):
         Returns:
               The variables dict to add the scanner state.
         """
-        scanner_state: dict[str, Any] = {
+        scanner_state: dict[str, str | int | float | None] = {
             "scannerUuid": self._state.scanner_id,
             "scanId": self._state.scan_id,
             "hostname": self._state.hostname,
