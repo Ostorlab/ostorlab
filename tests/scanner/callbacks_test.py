@@ -1,9 +1,13 @@
 """Unit tests for ostorlab.scanner.callbacks module."""
 
 import base64
+import json
+from collections.abc import Callable
 from unittest import mock
 
+import httpx
 import pytest
+import pytest_httpx
 from pytest_mock import plugin
 
 from ostorlab.agent.message import message as agent_message
@@ -34,6 +38,7 @@ from ostorlab.assets import repository_archive as repository_archive_asset
 from ostorlab.assets import risk as risk_asset
 from ostorlab.assets import ticket as ticket_asset
 from ostorlab.cli import agent_fetcher
+from ostorlab.cli import install_agent
 from ostorlab.runtimes import definitions
 from ostorlab.runtimes.local import runtime as local_runtime
 from ostorlab.scanner import callbacks
@@ -1176,6 +1181,8 @@ def testStartScan_whenAgentHasNoVersion_resolvesVersionBeforeInstalling(
         api_key=None,
         channel=None,
         api_url=None,
+        agent_store_url=None,
+        agent_store_token=None,
     )
     install_agent_mock.assert_called_once()
     assert install_agent_mock.call_args.kwargs.get("version") == "2.5.0-alpha"
@@ -1918,6 +1925,8 @@ def testInstallAgents_whenChannelProvided_forwardsChannelToGetDetailsAndInstall(
         api_key="api-key",
         channel="beta",
         api_url=None,
+        agent_store_url=None,
+        agent_store_token=None,
     )
     install_agent_mock.assert_called_once_with(
         agent_key="agent/ostorlab/agent42",
@@ -1927,6 +1936,8 @@ def testInstallAgents_whenChannelProvided_forwardsChannelToGetDetailsAndInstall(
         use_experimental=True,
         channel="beta",
         api_url=None,
+        agent_store_url=None,
+        agent_store_token=None,
     )
 
 
@@ -1981,6 +1992,8 @@ def testStartScan_whenChannelIsSet_forwardsChannelToGetDetailsAndInstall(
         api_key=None,
         channel=channel,
         api_url=None,
+        agent_store_url=None,
+        agent_store_token=None,
     )
     assert install_agent_mock.call_args.kwargs["channel"] == channel
     assert install_agent_mock.call_args.kwargs["use_experimental"] is True
@@ -2059,3 +2072,205 @@ def testStartScan_whenApiUrlSet_forwardsItToRuntimeAndAgentInstalls(
         install_agent_mock.call_args.kwargs["api_url"]
         == "https://re.example.com/apis/graphql"
     )
+
+
+AGENT_STORE_URL = "https://store.example.com/graphql"
+API_URL = "https://api.example.com/apis/graphql"
+
+
+def _agent_details_response(version: str) -> dict[str, object]:
+    return {
+        "data": {
+            "agent": {
+                "name": "agent42",
+                "key": "agent/ostorlab/agent42",
+                "dockerLocation": "ostorlab/agent42",
+                "gitLocation": None,
+                "yamlFileLocation": None,
+                "access": "PUBLIC",
+                "listable": True,
+                "versions": {"versions": [{"version": version}]},
+            }
+        }
+    }
+
+
+def _download_token_response(token: str) -> dict[str, object]:
+    return {"data": {"generateAgentImageDownloadToken": {"token": token}}}
+
+
+def _add_api_responses(httpx_mock: pytest_httpx.HTTPXMock) -> None:
+    for response in (
+        _agent_details_response("1.4.1"),
+        _agent_details_response("1.4.1"),
+        _download_token_response("api-pull-token"),
+    ):
+        httpx_mock.add_response(
+            method="POST",
+            url=API_URL,
+            match_headers={"X-Api-Key": "api-key"},
+            json=response,
+        )
+
+
+def _start_scan_installing_agent(
+    mocker: plugin.MockerFixture, scan_fields: dict[str, object]
+) -> mock.MagicMock:
+    docker_client = mock.MagicMock()
+    docker_client.api.pull.return_value = iter([])
+    mocker.patch(
+        "ostorlab.scanner.callbacks._connect_containers_registry",
+        return_value=docker_client,
+    )
+    mocker.patch("ostorlab.cli.install_agent._is_image_present", return_value=False)
+    mocker.patch(
+        "ostorlab.configuration_manager.ConfigurationManager.is_authenticated",
+        new_callable=mocker.PropertyMock,
+        return_value=False,
+    )
+    runtime_mock = mocker.MagicMock()
+    runtime_mock.can_run.return_value = True
+    mocker.patch(
+        "ostorlab.scanner.callbacks.registry.select_runtime", return_value=runtime_mock
+    )
+    reserved_scan = {
+        "id": 42,
+        "agentGroup": {
+            "key": "agentgroup/ostorlab/agent_group42",
+            "agents": [{"key": "agent/ostorlab/agent42"}],
+        },
+        "asset": {"__typename": "DomainNameAssetType", "name": "ostorlab.co"},
+        **scan_fields,
+    }
+
+    callbacks.start_scan(
+        reserved_scan, mocker.MagicMock(), api_key="api-key", api_url=API_URL
+    )
+
+    return docker_client
+
+
+def testStartScan_whenAgentStoreUrlAndTokenSet_asksAgentStoreForVersionAndDownloadToken(
+    mocker: plugin.MockerFixture, httpx_mock: pytest_httpx.HTTPXMock
+) -> None:
+    """A scan carrying an agent store installs its agents from it, with no call to the API."""
+    for response in (
+        _agent_details_response("1.4.2"),
+        _agent_details_response("1.4.2"),
+        _download_token_response("store-pull-token"),
+    ):
+        httpx_mock.add_response(
+            method="POST",
+            url=AGENT_STORE_URL,
+            match_headers={"Authorization": "Bearer store-token"},
+            json=response,
+        )
+
+    docker_client = _start_scan_installing_agent(
+        mocker,
+        {"agentStoreUrl": AGENT_STORE_URL, "agentStoreToken": "store-token"},
+    )
+
+    requests = httpx_mock.get_requests()
+    assert [str(request.url) for request in requests] == [AGENT_STORE_URL] * 3
+    assert "generateAgentImageDownloadToken" in json.loads(requests[2].content)["query"]
+    pull_kwargs = docker_client.api.pull.call_args.kwargs
+    assert pull_kwargs["tag"] == "v1.4.2"
+    assert pull_kwargs["auth_config"] == {"registrytoken": "store-pull-token"}
+
+
+@pytest.mark.parametrize(
+    "scan_fields",
+    [
+        {},
+        {"agentStoreUrl": AGENT_STORE_URL},
+        {"agentStoreToken": "store-token"},
+        {"agentStoreUrl": AGENT_STORE_URL, "agentStoreToken": None},
+        {"agentStoreUrl": "", "agentStoreToken": "store-token"},
+    ],
+)
+def testStartScan_whenAgentStoreUrlOrTokenMissing_asksApiForVersionAndDownloadToken(
+    mocker: plugin.MockerFixture,
+    httpx_mock: pytest_httpx.HTTPXMock,
+    scan_fields: dict[str, object],
+) -> None:
+    """A scan without both agent store fields installs its agents from the API as before."""
+    _add_api_responses(httpx_mock)
+
+    docker_client = _start_scan_installing_agent(mocker, scan_fields)
+
+    assert [str(request.url) for request in httpx_mock.get_requests()] == [API_URL] * 3
+    pull_kwargs = docker_client.api.pull.call_args.kwargs
+    assert pull_kwargs["tag"] == "v1.4.1"
+    assert pull_kwargs["auth_config"] == {"registrytoken": "api-pull-token"}
+
+
+def _raise_connect_error(request: httpx.Request) -> httpx.Response:
+    raise httpx.ConnectError("Connection refused", request=request)
+
+
+@pytest.mark.parametrize(
+    "agent_store_callback",
+    [
+        lambda request: httpx.Response(500, text="Internal Server Error"),
+        lambda request: httpx.Response(
+            401, json={"errors": [{"message": "A valid access token is required."}]}
+        ),
+        lambda request: httpx.Response(
+            200,
+            json={"data": {"agent": None}, "errors": [{"message": "Agent not found."}]},
+        ),
+        _raise_connect_error,
+    ],
+    ids=["serverError", "unauthorized", "graphqlError", "unreachable"],
+)
+def testStartScan_whenAgentStoreFails_asksApiAndLogsWarning(
+    mocker: plugin.MockerFixture,
+    httpx_mock: pytest_httpx.HTTPXMock,
+    agent_store_callback: Callable[[httpx.Request], httpx.Response],
+) -> None:
+    """An agent store failure never fails the scan: the agents are installed from the API."""
+    httpx_mock.add_callback(
+        agent_store_callback, method="POST", url=AGENT_STORE_URL, is_reusable=True
+    )
+    _add_api_responses(httpx_mock)
+    agent_fetcher_warning = mocker.patch.object(agent_fetcher.logger, "warning")
+    install_agent_warning = mocker.patch.object(install_agent.logger, "warning")
+
+    docker_client = _start_scan_installing_agent(
+        mocker,
+        {"agentStoreUrl": AGENT_STORE_URL, "agentStoreToken": "store-token"},
+    )
+
+    pull_kwargs = docker_client.api.pull.call_args.kwargs
+    assert pull_kwargs["tag"] == "v1.4.1"
+    assert pull_kwargs["auth_config"] == {"registrytoken": "api-pull-token"}
+    assert [call.args[1] for call in agent_fetcher_warning.call_args_list] == [
+        "agent/ostorlab/agent42"
+    ] * 2
+    assert [call.args[1] for call in install_agent_warning.call_args_list] == [
+        "agent/ostorlab/agent42"
+    ]
+
+
+def testStartScan_whenAgentStoreUrlIsPlainHttp_logsWarningAndAsksApi(
+    mocker: plugin.MockerFixture,
+    httpx_mock: pytest_httpx.HTTPXMock,
+) -> None:
+    """The agent store token is never sent over plain http to a remote host."""
+    _add_api_responses(httpx_mock)
+    callbacks_warning = mocker.patch.object(callbacks.logger, "warning")
+
+    docker_client = _start_scan_installing_agent(
+        mocker,
+        {
+            "agentStoreUrl": "http://store.example.com/graphql",
+            "agentStoreToken": "store-token",
+        },
+    )
+
+    assert [str(request.url) for request in httpx_mock.get_requests()] == [API_URL] * 3
+    assert docker_client.api.pull.call_args.kwargs["auth_config"] == {
+        "registrytoken": "api-pull-token"
+    }
+    assert callbacks_warning.call_args.args[1] == "http://store.example.com/graphql"

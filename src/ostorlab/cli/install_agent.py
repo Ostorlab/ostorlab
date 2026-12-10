@@ -14,7 +14,9 @@ import docker.errors
 import tenacity
 
 from ostorlab.apis import agent_download_token
+from ostorlab.apis.runners import agent_store_runner
 from ostorlab.apis.runners import authenticated_runner
+from ostorlab.apis.runners import runner as base_runner
 from ostorlab.cli import agent_fetcher
 from ostorlab.cli import console as cli_console
 from ostorlab.cli.agent.install import install_progress
@@ -85,29 +87,76 @@ def _is_image_present(docker_client: docker.DockerClient, image_name: str) -> bo
         return False
 
 
+def _fetch_agent_store_download_token(
+    request: agent_download_token.AgentDownloadTokenAPIRequest,
+    agent_key: str,
+    agent_store_url: str,
+    agent_store_token: str,
+) -> str | None:
+    """Registry pull token from the agent store, None when it fails to return one."""
+    runner = agent_store_runner.AgentStoreAPIRunner(
+        access_token=agent_store_token, endpoint=agent_store_url
+    )
+    try:
+        response = runner.execute(request)
+    except base_runner.ResponseError as e:
+        logger.warning(
+            "Agent store failed to return a download token for agent %s, asking the API: %s",
+            agent_key,
+            e,
+        )
+        return None
+
+    data = response.get("data") or {}
+    token = (data.get("generateAgentImageDownloadToken") or {}).get("token")
+    if token is None:
+        logger.warning(
+            "Agent store returned no download token for agent %s, asking the API.",
+            agent_key,
+        )
+        return None
+    return cast(str, token)
+
+
 def _fetch_download_token(
     agent_key: str,
     version: str | None,
     api_key: str,
     api_url: str | None = None,
+    agent_store_url: str | None = None,
+    agent_store_token: str | None = None,
 ) -> str:
     """Fetch a short-lived registry pull token for an agent image.
+
+    When both `agent_store_url` and `agent_store_token` are set, the agent store is asked
+    first; the API is asked when the agent store fails.
 
     Args:
         agent_key: agent key in agent/org/name format.
         version: optional version of the agent image.
         api_key: api key for authentication.
         api_url: the Ostorlab API GraphQL endpoint, None for the default one.
+        agent_store_url: the agent store GraphQL endpoint, None to ask the API only.
+        agent_store_token: the access token of the agent store, None to ask the API only.
 
     Returns:
         The bearer token from the registry.
     """
+    request = agent_download_token.AgentDownloadTokenAPIRequest(agent_key, version)
+    if agent_store_url is not None and agent_store_token is not None:
+        agent_store_download_token = _fetch_agent_store_download_token(
+            request=request,
+            agent_key=agent_key,
+            agent_store_url=agent_store_url,
+            agent_store_token=agent_store_token,
+        )
+        if agent_store_download_token is not None:
+            return agent_store_download_token
+
     runner = authenticated_runner.AuthenticatedAPIRunner(
         api_key=api_key, endpoint=api_url
     )
-    response = runner.execute(
-        agent_download_token.AgentDownloadTokenAPIRequest(agent_key, version)
-    )
+    response = runner.execute(request)
     errors = response.get("errors")
     if errors is not None:
         raise RuntimeError(f"GraphQL API returned errors: {errors}")
@@ -159,6 +208,8 @@ def install(
     use_experimental: bool = False,
     channel: str | None = None,
     api_url: str | None = None,
+    agent_store_url: str | None = None,
+    agent_store_token: str | None = None,
 ) -> None:
     """Install an agent : Fetch the docker file location of the agent corresponding to the agent_key,
     and pull the image from the registry.
@@ -173,6 +224,8 @@ def install(
         channel: the release channel to resolve the latest version from, None meaning
             stable versions.
         api_url: the Ostorlab API GraphQL endpoint, None for the default one.
+        agent_store_url: the agent store GraphQL endpoint, None to ask the API only.
+        agent_store_token: the access token of the agent store, None to ask the API only.
 
     Returns:
         None
@@ -187,6 +240,8 @@ def install(
         api_key=api_key,
         channel=channel,
         api_url=api_url,
+        agent_store_url=agent_store_url,
+        agent_store_token=agent_store_token,
     )
     agent_docker_location = agent_details["dockerLocation"]
     if agent_docker_location is None or not agent_details.get("versions", {}).get(
@@ -215,6 +270,8 @@ def install(
                     expected_version,
                     api_key,
                     api_url,
+                    agent_store_url=agent_store_url,
+                    agent_store_token=agent_store_token,
                 )
                 auth_config = {"registrytoken": token}
             _do_install(

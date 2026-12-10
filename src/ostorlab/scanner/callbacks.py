@@ -14,6 +14,7 @@ from typing import cast
 import docker
 
 from ostorlab import exceptions
+from ostorlab.apis.runners import endpoints
 from ostorlab.assets import agent as agent_asset
 from ostorlab.assets import android_aab
 from ostorlab.assets import android_apk
@@ -91,6 +92,8 @@ def _install_agents(
     use_experimental_agents: bool = False,
     channel: str | None = None,
     api_url: str | None = None,
+    agent_store_url: str | None = None,
+    agent_store_token: str | None = None,
 ) -> None:
     """Trigger installation of the agents that will run the scan."""
     try:
@@ -104,6 +107,8 @@ def _install_agents(
                         api_key=api_key,
                         channel=channel,
                         api_url=api_url,
+                        agent_store_url=agent_store_url,
+                        agent_store_token=agent_store_token,
                     )
                     versions = agent_details.get("versions", {}).get("versions", [])
                     if len(versions) > 0:
@@ -121,6 +126,8 @@ def _install_agents(
                 use_experimental=use_experimental_agents,
                 channel=channel,
                 api_url=api_url,
+                agent_store_url=agent_store_url,
+                agent_store_token=agent_store_token,
             )
     except agent_fetcher.AgentDetailsNotFound:
         logger.warning("agent %s not found on the store", agent.key)
@@ -559,6 +566,29 @@ def _extract_channel(request: dict[str, Any]) -> str | None:
     return None
 
 
+def _extract_agent_store_access(
+    request: dict[str, Any],
+) -> tuple[str | None, str | None]:
+    """Agent store endpoint and access token of the scan.
+
+    Both are None unless the scan carries both, and the endpoint protects the token in
+    transit: the agents are then installed from the API only.
+    """
+    agent_store_url = request.get("agentStoreUrl")
+    agent_store_token = request.get("agentStoreToken")
+    if not isinstance(agent_store_url, str) or not isinstance(agent_store_token, str):
+        return None, None
+    if agent_store_url.strip() == "" or agent_store_token.strip() == "":
+        return None, None
+    if endpoints.is_transport_safe(agent_store_url) is False:
+        logger.warning(
+            "Agent store url %r does not use https, installing agents from the API.",
+            agent_store_url,
+        )
+        return None, None
+    return agent_store_url, agent_store_token
+
+
 def _update_state_reporter(
     state_reporter: scanner_state_reporter.ScannerStateReporter, scan_id: int
 ) -> scanner_state_reporter.ScannerStateReporter:
@@ -629,6 +659,9 @@ def start_scan(
             runtime_instance.can_run(agent_group_definition=agent_group_definition)
             is True
         ):
+            agent_store_url, agent_store_token = _extract_agent_store_access(
+                request=request
+            )
             _install_agents(
                 runtime_instance=runtime_instance,
                 agents=agent_group_definition.agents,
@@ -638,6 +671,8 @@ def start_scan(
                 is True,
                 channel=_extract_channel(request=request),
                 api_url=api_url,
+                agent_store_url=agent_store_url,
+                agent_store_token=agent_store_token,
             )
 
             try:
