@@ -27,6 +27,7 @@ from ostorlab.runtimes import definitions
 _FETCH_RUNNER_TARGET = (
     "ostorlab.cli.scanner.scanner.authenticated_runner.AuthenticatedAPIRunner"
 )
+_ENCODED_PRIVATE_KEY = "oxo-sk-dwdtCnMYpX08FsFyUbJmRd9ML4frwJkqsXf7pR25LCo"
 
 
 def _remove_scanner_file_handlers() -> None:
@@ -843,3 +844,77 @@ def testScannerCommandInvocation_whenCredentialMissing_forwardsNoCredential(
 
     assert result.exit_code == 0
     assert _forwarded_logging_credential(start_scanner_mock) is None
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="does not run on windows")
+def testScannerCommandInvocation_whenPrivateKeyIsValid_shouldStartScannerWithoutPrintingIt(
+    mocker: plugin.MockerFixture,
+) -> None:
+    """A valid --private-key is accepted and never printed."""
+    start_scanner_mock = mocker.patch("ostorlab.cli.scanner.scanner.start_scanner")
+
+    result = click_testing.CliRunner().invoke(
+        rootcli.rootcli,
+        [
+            "scanner",
+            "--no-daemon",
+            "--scanner-id",
+            "11226DS",
+            "--private-key",
+            _ENCODED_PRIVATE_KEY,
+        ],
+    )
+
+    assert result.exit_code == 0
+    assert start_scanner_mock.call_count == 1
+    assert _ENCODED_PRIVATE_KEY not in result.output
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="does not run on windows")
+def testScannerCommandInvocation_whenEnvironmentPrivateKeyIsInvalid_shouldExitWithError(
+    mocker: plugin.MockerFixture,
+) -> None:
+    """The private key is also read from OXO_SCANNER_PRIVATE_KEY and validated."""
+    start_scanner_mock = mocker.patch("ostorlab.cli.scanner.scanner.start_scanner")
+
+    result = click_testing.CliRunner().invoke(
+        rootcli.rootcli,
+        ["scanner", "--no-daemon", "--scanner-id", "11226DS"],
+        env={"OXO_SCANNER_PRIVATE_KEY": "oxo-sk-AA"},
+    )
+
+    assert result.exit_code == 2
+    assert start_scanner_mock.call_count == 0
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="does not run on windows")
+@pytest.mark.parametrize(
+    "encoded_private_key",
+    [
+        "oxo-pk-dwdtCnMYpX08FsFyUbJmRd9ML4frwJkqsXf7pR25LCo",
+        "oxo-sk-dwdtCnMYpX08FsFyUbJmRd9ML4frwJkqsXf7pR25",
+    ],
+)
+def testScannerCommandInvocation_whenPrivateKeyIsInvalid_shouldExitWithErrorWithoutStartingScanner(
+    mocker: plugin.MockerFixture, encoded_private_key: str
+) -> None:
+    """A malformed private key stops the scanner at startup, without echoing the key."""
+    start_scanner_mock = mocker.patch("ostorlab.cli.scanner.scanner.start_scanner")
+
+    result = click_testing.CliRunner().invoke(
+        rootcli.rootcli,
+        [
+            "scanner",
+            "--no-daemon",
+            "--scanner-id",
+            "11226DS",
+            "--private-key",
+            encoded_private_key,
+        ],
+    )
+
+    assert result.exit_code == 2
+    assert start_scanner_mock.call_count == 0
+    assert "Invalid value for '--private-key'" in result.output
+    assert "oxo-sk-" in result.output
+    assert "dwdtCnMYpX08FsFyUbJmRd9ML4fr" not in result.output
