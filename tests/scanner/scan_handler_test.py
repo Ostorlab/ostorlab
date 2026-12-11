@@ -2,6 +2,7 @@
 
 import base64
 import json
+import logging
 from typing import Any
 
 import docker
@@ -872,6 +873,7 @@ def testHandleMessages_whenSecretArgumentCannotBeDecrypted_shouldReturnTheScanTo
         state_reporter=state_reporter,
         private_key=x25519.X25519PrivateKey.generate(),
     )
+    caplog.set_level(logging.DEBUG)
 
     with pytest.raises(RuntimeError, match="stop"):
         scan_handler_instance.handle_messages(runner, api_key="test_key")
@@ -883,5 +885,10 @@ def testHandleMessages_whenSecretArgumentCannotBeDecrypted_shouldReturnTheScanTo
         "scannerId": None,
     }
     assert select_runtime_mock.call_count == 0
+    rollback_logs = "\n".join(
+        f"{record.getMessage()}\n{record.exc_text or ''}"
+        for record in caplog.records
+        if record.name == "ostorlab.scanner.scan_handler"
+    )
     assert "not sealed for this scanner" in caplog.text
-    assert envelope not in caplog.text
+    assert envelope not in rollback_logs
