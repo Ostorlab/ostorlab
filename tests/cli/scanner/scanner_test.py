@@ -14,6 +14,7 @@ from typing import cast
 import httpx
 import pytest
 from click import testing as click_testing
+from cryptography.hazmat.primitives.asymmetric import x25519
 from google.cloud import logging as gcp_logging
 from google.cloud.logging import handlers as gcp_logging_handlers
 from pytest_mock import plugin
@@ -918,3 +919,57 @@ def testScannerCommandInvocation_whenPrivateKeyIsInvalid_shouldExitWithErrorWith
     assert "Invalid value for '--private-key'" in result.output
     assert "oxo-sk-" in result.output
     assert "dwdtCnMYpX08FsFyUbJmRd9ML4fr" not in result.output
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="does not run on windows")
+def testScannerCommandInvocation_whenPrivateKeyIsValid_shouldForwardTheLoadedKeyToTheScanner(
+    mocker: plugin.MockerFixture,
+) -> None:
+    start_scanner_mock = mocker.patch("ostorlab.cli.scanner.scanner.start_scanner")
+
+    result = click_testing.CliRunner().invoke(
+        rootcli.rootcli,
+        ["scanner", "--no-daemon", "--scanner-id", "11226DS"],
+        env={"OXO_SCANNER_PRIVATE_KEY": _ENCODED_PRIVATE_KEY},
+    )
+
+    assert result.exit_code == 0
+    forwarded_key = start_scanner_mock.call_args.kwargs["private_key"]
+    assert forwarded_key.private_bytes_raw() == bytes.fromhex(
+        "77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a"
+    )
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="does not run on windows")
+def testScannerCommandInvocation_whenPrivateKeyIsMissing_shouldStartTheScannerWithoutKey(
+    mocker: plugin.MockerFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("OXO_SCANNER_PRIVATE_KEY", raising=False)
+    start_scanner_mock = mocker.patch("ostorlab.cli.scanner.scanner.start_scanner")
+
+    result = click_testing.CliRunner().invoke(
+        rootcli.rootcli,
+        ["scanner", "--no-daemon", "--scanner-id", "11226DS"],
+    )
+
+    assert result.exit_code == 0
+    assert start_scanner_mock.call_args.kwargs["private_key"] is None
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="does not run on windows")
+def testStartScanner_whenPrivateKeyProvided_shouldPassItToTheScanLoop(
+    mocker: plugin.MockerFixture,
+) -> None:
+    start_scan_loop_mock = mocker.patch(
+        "ostorlab.cli.scanner.scanner.scan_handler.start_scan_loop"
+    )
+    scanner_private_key = x25519.X25519PrivateKey.generate()
+
+    scanner_cli.start_scanner(
+        api_key=None,
+        scanner_id="11226DS",
+        state_reporter=mocker.Mock(),
+        private_key=scanner_private_key,
+    )
+
+    assert start_scan_loop_mock.call_args.kwargs["private_key"] is scanner_private_key
