@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import dataclasses
 import logging
+from typing import Any
+from typing import cast
 
 from pydantic_ai import models
+from pydantic_ai import settings as pydantic_ai_settings
 from pydantic_ai.models import openai
 from pydantic_ai.models import openrouter as openrouter_model
 from pydantic_ai.providers import alibaba as alibaba_provider
@@ -41,6 +44,8 @@ OPENROUTER_BASE_URLS = {
 # mode never produces a valid result (deepseek-v3.2: 0/6 with it, 8/8 without).
 # pydantic-ai then lets the model choose the tool.
 _OPENROUTER_NO_TOOL_CHOICE_REQUIRED_PREFIXES = ("moonshotai/", "deepseek/")
+
+_OPENROUTER_DEEPSEEK_IGNORED_PROVIDERS = ("DeepInfra",)
 
 # Sent to local servers (Ollama, generic OpenAI-compatible) that need no key, instead
 # of letting the SDK fall back to OLLAMA_API_KEY / OPENAI_API_KEY from the environment,
@@ -90,13 +95,15 @@ def build_openrouter(request: base.BuildRequest) -> models.Model:
     return openrouter_model.OpenRouterModel(
         model_name=request.model_name,
         provider=provider,
+        settings=_add_deepseek_provider_routing(request.settings)
+        if model_family.startswith("deepseek/") is True
+        else request.settings,
         profile=dataclasses.replace(
             openrouter_provider.OpenRouterModelProfile.from_profile(
                 provider.model_profile(request.model_name)
             ),
             openai_supports_tool_choice_required=False,
         ),
-        settings=request.settings,
     )
 
 
@@ -297,6 +304,29 @@ def _build_openrouter_provider(
     if region == OPENROUTER_GLOBAL_REGION:
         return openrouter_provider.OpenRouterProvider(api_key=api_key)
     return _RegionalOpenRouterProvider(base_url=base_url, api_key=api_key)
+
+
+def _add_deepseek_provider_routing(
+    settings: pydantic_ai_settings.ModelSettings,
+) -> pydantic_ai_settings.ModelSettings:
+    """Return ``settings`` with DeepInfra added to OpenRouter's provider ``ignore`` list.
+
+    DeepInfra's tool-call parser ends a JSON string early at an unescaped quote,
+    truncating DeepSeek tool-call arguments. Other settings and provider keys are kept.
+    """
+    routing_settings = cast(openrouter_model.OpenRouterModelSettings, dict(settings))
+    provider_config: dict[str, Any] = dict(
+        routing_settings.get("openrouter_provider", {})
+    )
+    ignored = list(provider_config.get("ignore", []))
+    for ignored_provider in _OPENROUTER_DEEPSEEK_IGNORED_PROVIDERS:
+        if ignored_provider not in ignored:
+            ignored.append(ignored_provider)
+    provider_config["ignore"] = ignored
+    routing_settings["openrouter_provider"] = cast(
+        openrouter_model.OpenRouterProviderConfig, provider_config
+    )
+    return routing_settings
 
 
 def _build_gateway_model(request: base.BuildRequest, base_url: str) -> models.Model:

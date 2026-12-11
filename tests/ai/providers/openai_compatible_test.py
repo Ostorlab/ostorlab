@@ -375,6 +375,64 @@ def testBuildModel_whenOpenRouterModelIsNotKimiOrDeepSeek_shouldKeepOpenRoutersT
 
 
 @pytest.mark.parametrize(
+    "model_name",
+    ["deepseek/deepseek-v4-flash-0731", "~deepseek/deepseek-pro-latest"],
+)
+def testBuildModel_whenOpenRouterDeepSeek_shouldIgnoreDeepInfraAndKeepCallerSettings(
+    model_name: str,
+) -> None:
+    """DeepSeek requests exclude DeepInfra and keep every setting the caller passed."""
+    model = factory.build_model(
+        f"openrouter/{model_name}",
+        "k",
+        settings={"max_tokens": 123, "timeout": 7.0},
+    )
+
+    assert model.settings is not None
+    model_settings = dict(model.settings)
+    assert model_settings["openrouter_provider"] == {"ignore": ["DeepInfra"]}
+    assert model_settings["max_tokens"] == 123
+    assert model_settings["timeout"] == 7.0
+
+
+@pytest.mark.parametrize(
+    ("caller_ignore", "expected_ignore"),
+    [(["Other"], ["Other", "DeepInfra"]), (["DeepInfra"], ["DeepInfra"])],
+)
+def testBuildModel_whenOpenRouterDeepSeekHasCallerProviderConfig_shouldMergeIgnoreList(
+    caller_ignore: list[str], expected_ignore: list[str]
+) -> None:
+    """Caller provider keys are kept and DeepInfra is added to ignore without duplicates."""
+    caller_settings: pydantic_openrouter.OpenRouterModelSettings = {
+        "openrouter_provider": {"order": ["Fireworks"], "ignore": caller_ignore}
+    }
+
+    model = factory.build_model(
+        "openrouter/deepseek/deepseek-v4-flash-0731", "k", settings=caller_settings
+    )
+
+    assert model.settings is not None
+    assert dict(model.settings)["openrouter_provider"] == {
+        "order": ["Fireworks"],
+        "ignore": expected_ignore,
+    }
+
+
+@pytest.mark.parametrize(
+    "model_name",
+    ["moonshotai/kimi-k2.6", "z-ai/glm-5", "openai/gpt-5.6-luna-pro"],
+)
+def testBuildModel_whenOpenRouterModelIsNotDeepSeek_shouldNotSetProviderRouting(
+    model_name: str,
+) -> None:
+    """Only DeepSeek models get an OpenRouter provider routing setting."""
+    model = factory.build_model(f"openrouter/{model_name}", "k")
+
+    assert model.settings is not None
+    assert "openrouter_provider" not in dict(model.settings)
+
+
+@pytest.mark.parametrize(
     ("credential", "expected_base_url"),
     [
         ("or-key", "https://openrouter.ai/api/v1/"),
