@@ -81,7 +81,7 @@ def fixture_envelope(scanner_key: x25519.X25519PrivateKey) -> dict[str, Any]:
 def testDecrypt_whenEnvelopeIsTheSharedVector_shouldReturnTheExpectedTypeAndValue() -> (
     None
 ):
-    vector = json.loads(SHARED_VECTOR_PATH.read_text())
+    vector = json.loads(SHARED_VECTOR_PATH.read_text(encoding="utf-8"))
 
     decrypted = secrets.decrypt(
         envelope=vector["envelope"],
