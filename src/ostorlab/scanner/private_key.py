@@ -26,14 +26,16 @@ def load(encoded_private_key: str) -> x25519.X25519PrivateKey:
         InvalidPrivateKeyError: The key is malformed. The message never contains the key.
     """
     encoded_key = encoded_private_key.removeprefix(PRIVATE_KEY_PREFIX)
+    invalid_key_error = InvalidPrivateKeyError(
+        f"The private key must be `{PRIVATE_KEY_PREFIX}` followed by the unpadded base64url "
+        "encoding of 32 bytes."
+    )
     if (
         encoded_key == encoded_private_key
         or _ENCODED_KEY_PATTERN.fullmatch(encoded_key) is None
     ):
-        raise InvalidPrivateKeyError(
-            f"The private key must be `{PRIVATE_KEY_PREFIX}` followed by the unpadded base64url "
-            "encoding of 32 bytes."
-        )
-    return x25519.X25519PrivateKey.from_private_bytes(
-        base64.urlsafe_b64decode(f"{encoded_key}=")
-    )
+        raise invalid_key_error
+    raw_key = base64.urlsafe_b64decode(f"{encoded_key}=")
+    if base64.urlsafe_b64encode(raw_key).rstrip(b"=").decode() != encoded_key:
+        raise invalid_key_error
+    return x25519.X25519PrivateKey.from_private_bytes(raw_key)

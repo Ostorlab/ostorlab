@@ -40,3 +40,8 @@ def testLoad_whenKeyIsMalformed_shouldRaiseErrorWithoutTheKey(
 
     assert "oxo-sk-" in str(error.value)
     assert "dwdtCnMYpX08FsFyUbJmRd9ML4frwJkqsXf7pR25" not in str(error.value)
+
+
+def testLoad_whenLastCharacterIsNotCanonical_shouldRaiseError() -> None:
+    with pytest.raises(private_key.InvalidPrivateKeyError):
+        private_key.load("oxo-sk-dwdtCnMYpX08FsFyUbJmRd9ML4frwJkqsXf7pR25LCp")
