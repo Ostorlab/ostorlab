@@ -266,3 +266,18 @@ def testLocalRabbitMQStart_always_limitsMemoryWithoutReservingIt(
     resources = docker_client.services.create.call_args.kwargs["resources"]
     assert resources["Limits"] == {"MemoryBytes": mq.MQ_MEMORY_LIMIT}
     assert "Reservations" not in resources
+
+
+def testLocalRabbitMQStart_always_disablesErlangMemorySegmentCache(
+    mocker: plugin.MockerFixture,
+) -> None:
+    """The broker returns freed memory segments to the OS, so reading a large message back does not leak memory."""
+    docker_client = mocker.MagicMock()
+    docker_client.configs.get.side_effect = docker.errors.NotFound("new")
+    mocker.patch("docker.from_env", return_value=docker_client)
+    lrm = mq.LocalRabbitMQ(name="test_mq", network="test_network")
+
+    lrm.start()
+
+    env = docker_client.services.create.call_args.kwargs["env"]
+    assert "RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS=+MMmcs 0" in env
