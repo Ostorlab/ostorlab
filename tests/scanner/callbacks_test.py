@@ -2175,7 +2175,7 @@ def testStartScan_whenSecretArgumentIsTheSharedVector_shouldStartAgentWithTheDec
     mocker: plugin.MockerFixture,
 ) -> None:
     runtime_mock = _mock_scan_runtime(mocker)
-    vector = json.loads(SHARED_VECTOR_PATH.read_text())
+    vector = json.loads(SHARED_VECTOR_PATH.read_text(encoding="utf-8"))
     request = _scan_request(
         arg_type="secret",
         value=vector["envelope"],
