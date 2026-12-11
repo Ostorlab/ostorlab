@@ -178,6 +178,7 @@ class AgentRuntime:
         jaeger_service: typing.Optional[jaeger.LocalJaeger],
         gcp_logging_credential: typing.Optional[str] = None,
         labels: typing.Optional[dict[str, str]] = None,
+        dns_servers: typing.Optional[list[str]] = None,
     ) -> None:
         """Constructs all the necessary attributes for the object.
 
@@ -185,6 +186,8 @@ class AgentRuntime:
             agent: an agent definition containing all the settings of how agent should run and what arguments to pass.
             runtime_name: local runtime instance name.
             docker_client: docker client.
+            dns_servers: DNS servers Docker's embedded DNS forwards the agent's external
+                lookups to. Empty keeps Docker's default, the host's resolvers.
         """
         # Unique identifier to allow running multiple instance of the same agent with different configs.
         self._uuid = uuid.uuid4()
@@ -199,6 +202,7 @@ class AgentRuntime:
         self.redis_service = redis_service
         self.jaeger_service = jaeger_service
         self._gcp_logging_credential = gcp_logging_credential
+        self._dns_servers = dns_servers if dns_servers is not None else []
         self._host_hostname = self._docker_client.info().get("Name")
         self.update_agent_settings()
 
@@ -502,7 +506,9 @@ class AgentRuntime:
             cap_add=caps,
             mode=docker_types_services.ServiceMode("replicated", replicas),
             stop_grace_period=STOP_GRACE_PERIOD,
-            dns_config=docker_types_services.DNSConfig(),
+            dns_config=docker_types_services.DNSConfig(
+                nameservers=self._dns_servers if len(self._dns_servers) > 0 else None
+            ),
             update_config=docker_types_services.UpdateConfig(
                 parallelism=UPDATE_PARALLELISM,
                 failure_action=UPDATE_FAILURE_ACTION,

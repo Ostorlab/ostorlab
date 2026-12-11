@@ -24,6 +24,7 @@ from ostorlab.runtimes.local.services import container_exec
 from ostorlab.runtimes.local.services import jaeger
 from ostorlab.runtimes.local.services import mq
 from ostorlab.runtimes.local.services import redis
+from ostorlab.utils import definitions as utils_definitions
 
 
 @pytest.mark.skip(reason="Missing inject asset agent.")
@@ -733,6 +734,80 @@ def testLocalRuntimeScan_always_checksServicesHealthyBeforeStartingAgents(
     )
     assert call_names.index("_check_services_healthy") < call_names.index(
         "_start_agents"
+    )
+
+
+def _firewall(
+    allowed_hosts: utils_definitions.ArgumentValue,
+    dns_upstream: utils_definitions.ArgumentValue,
+) -> definitions.AgentSettings:
+    return definitions.AgentSettings(
+        key="agent/ostorlab/firewall",
+        args=[
+            utils_definitions.Arg(
+                name="allowed_hosts", type="array", value=allowed_hosts
+            ),
+            utils_definitions.Arg(
+                name="dns_upstream", type="string", value=dns_upstream
+            ),
+        ],
+    )
+
+
+@pytest.mark.parametrize(
+    "agents, expected_dns_servers",
+    [
+        (
+            [_firewall(["example.com"], "192.0.2.53")],
+            ["192.0.2.53"],
+        ),
+        ([_firewall(b'["example.com"]', b" 10.0.0.2 ")], ["10.0.0.2"]),
+        ([_firewall("2001:db8::53", "2001:db8::53")], ["2001:db8::53"]),
+        ([_firewall([], "192.0.2.53")], []),
+        ([_firewall("[]", "192.0.2.53")], []),
+        ([_firewall(None, "192.0.2.53")], []),
+        ([_firewall(["example.com"], "")], []),
+        ([_firewall(["example.com"], None)], []),
+        ([_firewall(["example.com"], "dns.example.com")], []),
+        ([_firewall(["example.com"], "127.0.0.53")], []),
+        ([definitions.AgentSettings(key="agent/ostorlab/nmap")], []),
+    ],
+)
+def testLocalRuntimeScan_whenFirewallAllowsOnlySomeHosts_givesEveryAgentItsDnsUpstream(
+    mocker: plugin.MockerFixture,
+    db_engine_path: str,
+    agents: list[definitions.AgentSettings],
+    expected_dns_servers: list[str],
+) -> None:
+    """With an allow-only firewall, every agent forwards its lookups to the firewall's DNS upstream, so Docker sends
+    them across the bridge where the firewall sees them; any other scan keeps Docker's default DNS servers."""
+    mocker.patch.object(models, "ENGINE_URL", db_engine_path)
+    mocker.patch("docker.from_env", return_value=mocker.Mock())
+    mocker.patch.object(local_runtime, "_has_container_image", return_value=True)
+    agent_runtime_class = mocker.patch.object(agent_runtime, "AgentRuntime")
+    runtime = local_runtime.LocalRuntime(run_default_agents=False)
+    for name in [
+        "_create_network",
+        "_start_services",
+        "_check_services_healthy",
+        "_update_scan_progress",
+        "_wait_log_streamer",
+    ]:
+        mocker.patch.object(runtime, name)
+    mocker.patch.object(runtime, "_check_agents_healthy", return_value=True)
+
+    runtime.scan(
+        title="test",
+        agent_group_definition=definitions.AgentGroupDefinition(
+            agents=[*agents, definitions.AgentSettings(key="agent/ostorlab/nmap")]
+        ),
+        assets=None,
+    )
+
+    started_agents = agent_runtime_class.call_args_list
+    assert len(started_agents) == len(agents) + 1
+    assert all(
+        call.kwargs["dns_servers"] == expected_dns_servers for call in started_agents
     )
 
 

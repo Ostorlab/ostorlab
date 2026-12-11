@@ -7,6 +7,7 @@ a local RabbitMQ.
 from __future__ import annotations
 
 import builtins
+import ipaddress
 import logging
 import threading
 import typing
@@ -58,6 +59,7 @@ ASSET_CLOUD_INJECTION_AGENT = "agent/ostorlab/cloud_inject_asset"
 ASSET_INJECTION_AGENT_DEFAULT = "agent/ostorlab/inject_asset"
 TRACKER_AGENT_DEFAULT = "agent/ostorlab/tracker"
 LOCAL_PERSIST_VULNZ_AGENT_DEFAULT = "agent/ostorlab/local_persist_vulnz"
+FIREWALL_AGENT_KEY = "agent/ostorlab/firewall"
 
 # Time given to the containers of the removed services of a paused scan to exit.
 SERVICES_STOP_ATTEMPTS = 60
@@ -128,6 +130,68 @@ def _is_service_type_run(service: docker_models_services.Service) -> bool:
     )
 
 
+def _arg_text(value: utils_definitions.ArgumentValue) -> str:
+    """The text of a string argument, which is bytes when not decoded yet."""
+    if isinstance(value, bytes):
+        return value.decode(errors="replace").strip()
+    if isinstance(value, str):
+        return value.strip()
+    return ""
+
+
+def _has_allowed_hosts(value: utils_definitions.ArgumentValue) -> bool:
+    """Whether an `allowed_hosts` argument holds at least one host."""
+    if isinstance(value, list):
+        return len(value) > 0
+    text = _arg_text(value)
+    return len(text) > 0 and text != "[]"
+
+
+def _list_firewall_dns_servers(
+    agent_group_definition: definitions.AgentGroupDefinition,
+) -> list[str]:
+    """The DNS servers of a scan's agents when its firewall only allows some hosts.
+
+    The allow-only firewall learns the IPs of the allowed hosts from the lookups it
+    redirects as they cross the Docker bridge. Docker's embedded DNS forwards a lookup
+    from the host network namespace instead when the host resolver is on a loopback
+    address, such as systemd-resolved's 127.0.0.53: the lookup then never reaches the
+    firewall and every connection to an allowed host is rejected. Giving the agents a
+    non-loopback DNS server makes Docker forward from the container, across the bridge.
+
+    Args:
+        agent_group_definition: Agents of the scan.
+
+    Returns:
+        The firewall's `dns_upstream`, when the scan runs the firewall with a non-empty
+        `allowed_hosts` and a valid, non-loopback `dns_upstream`. Otherwise an empty
+        list, which keeps Docker's default DNS servers.
+    """
+    for agent in agent_group_definition.agents:
+        if agent.key != FIREWALL_AGENT_KEY:
+            continue
+        args = {arg.name: arg.value for arg in agent.args}
+        if _has_allowed_hosts(args.get("allowed_hosts")) is False:
+            return []
+        dns_upstream = _arg_text(args.get("dns_upstream"))
+        if dns_upstream == "":
+            logger.warning(
+                "The firewall allows only some hosts but has no dns_upstream: agents "
+                "keep the host's DNS servers, which may bypass it."
+            )
+            return []
+        try:
+            address = ipaddress.ip_address(dns_upstream)
+        except ValueError:
+            logger.warning("Ignoring invalid firewall dns_upstream %r.", dns_upstream)
+            return []
+        if address.is_loopback is True:
+            logger.warning("Ignoring loopback firewall dns_upstream %s.", address)
+            return []
+        return [str(address)]
+    return []
+
+
 class LocalRuntime(runtime.Runtime[int | str]):
     """Local runtime runs agents locally using Docker Swarm.
     Local runtime starts a Vanilla RabbitMQ service, starts all the agents listed in the `AgentRunDefinition`, checks
@@ -164,6 +228,7 @@ class LocalRuntime(runtime.Runtime[int | str]):
         self._paused_snapshot: typing.Optional[snapshot.UniverseSnapshot] = None
         self._log_streamer: typing.Optional[log_streamer.LogStream] = None
         self._docker_client: typing.Optional[docker.DockerClient] = None
+        self._agent_dns_servers: list[str] = []
 
     @property
     def name(self) -> int | str:
@@ -272,6 +337,7 @@ class LocalRuntime(runtime.Runtime[int | str]):
         self._log_streamer = log_streamer.LogStream(
             typing.cast(docker.DockerClient, self._docker_client)
         )
+        self._agent_dns_servers = _list_firewall_dns_servers(agent_group_definition)
         try:
             if self._scan_db is None:
                 self.prepare_scan(title=title)
@@ -876,6 +942,7 @@ class LocalRuntime(runtime.Runtime[int | str]):
             jaeger_service=self._jaeger_service,
             gcp_logging_credential=self._gcp_logging_credential,
             labels=self._labels,
+            dns_servers=self._agent_dns_servers,
         )
         agent_service = runtime_agent.create_agent_service(
             network_name=self.network,

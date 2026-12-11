@@ -1002,3 +1002,57 @@ def testCreateAgentService_always_healthcheckProbesEveryStartIntervalWhileStarti
     assert healthcheck["StartPeriod"] == 60 * 1000000000
     assert healthcheck["StartInterval"] == 2 * 1000000000
     assert healthcheck["Interval"] == 30 * 1000000000
+
+
+@pytest.mark.parametrize(
+    "dns_servers, expected_nameservers",
+    [
+        (None, None),
+        ([], None),
+        (["192.0.2.53"], ["192.0.2.53"]),
+    ],
+)
+def testCreateAgentService_whenDnsServersAreGiven_serviceUsesThemAsNameservers(
+    mocker: plugin.MockerFixture,
+    dns_servers: list[str] | None,
+    expected_nameservers: list[str] | None,
+) -> None:
+    """The DNS servers become the service's nameservers; none keep Docker's default."""
+    mocker.patch(
+        "ostorlab.runtimes.local.agent_runtime.AgentRuntime.create_agent_definition_from_label",
+        return_value=agent_definitions.AgentDefinition(name="agent_name"),
+    )
+    mocker.patch.object(
+        ostorlab.runtimes.definitions.AgentSettings,
+        "container_image",
+        property(container_name_mock),
+    )
+    mocker.patch(
+        "ostorlab.runtimes.local.agent_runtime.AgentRuntime.update_agent_settings",
+        return_value=None,
+    )
+    mocker.patch(
+        "ostorlab.runtimes.local.agent_runtime.AgentRuntime.create_settings_config",
+        return_value=None,
+    )
+    mocker.patch(
+        "ostorlab.runtimes.local.agent_runtime.AgentRuntime.create_definition_config",
+        return_value=None,
+    )
+    docker_client = mocker.MagicMock(spec=docker.DockerClient)
+    runtime_agent = agent_runtime.AgentRuntime(
+        definitions.AgentSettings(key="agent/org/name"),
+        "42",
+        docker_client,
+        mq_service=None,
+        redis_service=None,
+        jaeger_service=None,
+        dns_servers=dns_servers,
+    )
+
+    runtime_agent.create_agent_service(network_name="test", extra_configs=[])
+
+    assert (
+        docker_client.services.create.call_args.kwargs["dns_config"].get("Nameservers")
+        == expected_nameservers
+    )
