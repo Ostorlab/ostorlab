@@ -29,7 +29,8 @@
                 "number",
                 "boolean",
                 "array",
-                "object"
+                "object",
+                "secret"
             ]
         },
         "description": {

@@ -1,9 +1,14 @@
 """Unit tests for ostorlab.scanner.callbacks module."""
 
 import base64
+import json
+import logging
+import pathlib
+from typing import Any
 from unittest import mock
 
 import pytest
+from cryptography.hazmat.primitives.asymmetric import x25519
 from pytest_mock import plugin
 
 from ostorlab.agent.message import message as agent_message
@@ -37,6 +42,16 @@ from ostorlab.cli import agent_fetcher
 from ostorlab.runtimes import definitions
 from ostorlab.runtimes.local import runtime as local_runtime
 from ostorlab.scanner import callbacks
+from ostorlab.scanner import private_key as scanner_private_key
+from ostorlab.scanner import secrets
+from ostorlab.utils import definitions as utils_definitions
+from tests.scanner import secret_envelopes
+
+SECRET_SCANNER_ID = "0b6f4c1e-2f5a-4d8e-9c3b-7a1d2e4f6a8b"
+SECRET_REFERENCE_SCAN_ID = 476862
+SECRET_AGENT_KEY = "agent/ostorlab/nmap"
+SECRET_ARG_NAME = "api_key"
+SHARED_VECTOR_PATH = pathlib.Path(__file__).parent / "secrets_vector.json"
 
 
 def _setup_start_scan_mocks(mocker: plugin.MockerFixture) -> mock.MagicMock:
@@ -2059,3 +2074,211 @@ def testStartScan_whenApiUrlSet_forwardsItToRuntimeAndAgentInstalls(
         install_agent_mock.call_args.kwargs["api_url"]
         == "https://re.example.com/apis/graphql"
     )
+
+
+def _mock_scan_runtime(mocker: plugin.MockerFixture) -> mock.MagicMock:
+    mocker.patch("ostorlab.scanner.callbacks.docker.from_env")
+    mocker.patch("ostorlab.scanner.callbacks.install_agent.install")
+    runtime_mock = mock.MagicMock()
+    runtime_mock.can_run.return_value = True
+    mocker.patch(
+        "ostorlab.scanner.callbacks.registry.select_runtime", return_value=runtime_mock
+    )
+    return runtime_mock
+
+
+def _scan_request(
+    arg_type: str,
+    value: str,
+    agent_key: str = SECRET_AGENT_KEY,
+    arg_name: str = SECRET_ARG_NAME,
+    reference_scan_id: int | None = SECRET_REFERENCE_SCAN_ID,
+) -> dict[str, Any]:
+    return {
+        "id": 42,
+        "referenceScanId": reference_scan_id,
+        "agentGroup": {
+            "agents": [
+                {
+                    "key": agent_key,
+                    "version": "1.0.0",
+                    "args": [
+                        {
+                            "name": arg_name,
+                            "type": arg_type,
+                            "value": base64.b64encode(value.encode()).decode(),
+                        }
+                    ],
+                }
+            ]
+        },
+    }
+
+
+def _secret_scan_request(
+    value: str, original_type: str, public_key: x25519.X25519PublicKey
+) -> dict[str, Any]:
+    envelope = secret_envelopes.seal(
+        value=value,
+        original_type=original_type,
+        recipients={SECRET_SCANNER_ID: public_key},
+        reference_scan_id=SECRET_REFERENCE_SCAN_ID,
+        agent_key=SECRET_AGENT_KEY,
+        arg_name=SECRET_ARG_NAME,
+    )
+    return _scan_request(arg_type="secret", value=json.dumps(envelope))
+
+
+def _started_agent_args(runtime_mock: mock.MagicMock) -> list[utils_definitions.Arg]:
+    agent_group_definition = runtime_mock.scan.call_args.kwargs[
+        "agent_group_definition"
+    ]
+    args: list[utils_definitions.Arg] = agent_group_definition.agents[0].args
+    return args
+
+
+@pytest.mark.parametrize(
+    "original_type, value",
+    [
+        ("string", "s3cr3t-ü"),
+        ("number", "8080"),
+        ("boolean", "true"),
+        ("array", '["admin", "p@ss"]'),
+        ("array", "admin,p@ss"),
+    ],
+)
+def testStartScan_whenSecretArgumentIsSealedForTheScanner_shouldStartAgentsWithThePlaintextSettings(
+    mocker: plugin.MockerFixture, original_type: str, value: str
+) -> None:
+    runtime_mock = _mock_scan_runtime(mocker)
+    scanner_key = x25519.X25519PrivateKey.generate()
+    plaintext_request = _scan_request(arg_type=original_type, value=value)
+    secret_request = _secret_scan_request(
+        value=value, original_type=original_type, public_key=scanner_key.public_key()
+    )
+
+    callbacks.start_scan(plaintext_request, mocker.MagicMock())
+    plaintext_args = _started_agent_args(runtime_mock)
+    callbacks.start_scan(
+        secret_request,
+        mocker.MagicMock(),
+        scanner_id=SECRET_SCANNER_ID,
+        private_key=scanner_key,
+    )
+    secret_args = _started_agent_args(runtime_mock)
+
+    assert secret_args == plaintext_args
+    assert secret_args[0].type == original_type
+
+
+def testStartScan_whenSecretArgumentIsTheSharedVector_shouldStartAgentWithTheDecryptedValue(
+    mocker: plugin.MockerFixture,
+) -> None:
+    runtime_mock = _mock_scan_runtime(mocker)
+    vector = json.loads(SHARED_VECTOR_PATH.read_text())
+    request = _scan_request(
+        arg_type="secret",
+        value=vector["envelope"],
+        agent_key=vector["agent_key"],
+        arg_name=vector["arg_name"],
+        reference_scan_id=vector["reference_scan_id"],
+    )
+
+    callbacks.start_scan(
+        request,
+        mocker.MagicMock(),
+        scanner_id=vector["scanner_id"],
+        private_key=scanner_private_key.load(vector["private_key"]),
+    )
+
+    assert _started_agent_args(runtime_mock) == [
+        utils_definitions.Arg(
+            name=vector["arg_name"],
+            type=vector["expected_type"],
+            value=json.loads(vector["expected_value"]),
+        )
+    ]
+
+
+def testStartScan_whenScanHasNoSecretArgument_shouldStartWithoutPrivateKey(
+    mocker: plugin.MockerFixture,
+) -> None:
+    runtime_mock = _mock_scan_runtime(mocker)
+
+    callbacks.start_scan(
+        _scan_request(arg_type="number", value="8080"), mocker.MagicMock()
+    )
+
+    assert _started_agent_args(runtime_mock) == [
+        utils_definitions.Arg(name=SECRET_ARG_NAME, type="number", value=8080)
+    ]
+
+
+@pytest.mark.parametrize(
+    "scanner_id, use_scanner_key, reference_scan_id",
+    [
+        (SECRET_SCANNER_ID, False, SECRET_REFERENCE_SCAN_ID),
+        (None, True, SECRET_REFERENCE_SCAN_ID),
+        ("another-scanner", True, SECRET_REFERENCE_SCAN_ID),
+        (SECRET_SCANNER_ID, True, None),
+        (SECRET_SCANNER_ID, True, SECRET_REFERENCE_SCAN_ID + 1),
+    ],
+)
+def testStartScan_whenSecretArgumentCannotBeDecrypted_shouldRaiseBeforeInstallingAgents(
+    mocker: plugin.MockerFixture,
+    caplog: pytest.LogCaptureFixture,
+    scanner_id: str | None,
+    use_scanner_key: bool,
+    reference_scan_id: int | None,
+) -> None:
+    runtime_mock = _mock_scan_runtime(mocker)
+    scanner_key = x25519.X25519PrivateKey.generate()
+    envelope = json.dumps(
+        secret_envelopes.seal(
+            value="s3cr3t",
+            original_type="string",
+            recipients={SECRET_SCANNER_ID: scanner_key.public_key()},
+            reference_scan_id=SECRET_REFERENCE_SCAN_ID,
+            agent_key=SECRET_AGENT_KEY,
+            arg_name=SECRET_ARG_NAME,
+        )
+    )
+    request = _scan_request(
+        arg_type="secret", value=envelope, reference_scan_id=reference_scan_id
+    )
+    caplog.set_level(logging.DEBUG, logger="ostorlab.scanner.callbacks")
+
+    with pytest.raises(secrets.SecretDecryptionError) as error:
+        callbacks.start_scan(
+            request,
+            mocker.MagicMock(),
+            scanner_id=scanner_id,
+            private_key=scanner_key if use_scanner_key is True else None,
+        )
+
+    assert runtime_mock.install.call_count == 0
+    assert runtime_mock.scan.call_count == 0
+    assert "s3cr3t" not in str(error.value)
+    assert envelope not in str(error.value)
+    assert "s3cr3t" not in caplog.text
+
+
+def testStartScan_whenDecryptedValueIsInvalidForItsType_shouldRaiseWithoutTheValue(
+    mocker: plugin.MockerFixture,
+) -> None:
+    runtime_mock = _mock_scan_runtime(mocker)
+    scanner_key = x25519.X25519PrivateKey.generate()
+    request = _secret_scan_request(
+        value="s3cr3t", original_type="number", public_key=scanner_key.public_key()
+    )
+
+    with pytest.raises(secrets.SecretDecryptionError) as error:
+        callbacks.start_scan(
+            request,
+            mocker.MagicMock(),
+            scanner_id=SECRET_SCANNER_ID,
+            private_key=scanner_key,
+        )
+
+    assert runtime_mock.scan.call_count == 0
+    assert "s3cr3t" not in str(error.value)

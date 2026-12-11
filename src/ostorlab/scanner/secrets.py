@@ -26,6 +26,7 @@ from cryptography.hazmat.primitives.ciphers import aead
 
 from ostorlab import exceptions
 
+SECRET_ARG_TYPE = "secret"
 ENVELOPE_VERSION = 1
 HPKE_INFO_PREFIX = "ostorlab-secret-args/v1"
 SUPPORTED_TYPES = ("string", "number", "boolean", "array", "object")

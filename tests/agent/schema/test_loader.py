@@ -292,3 +292,20 @@ def testAgentGroupSpecValidation_whenUseExperimentalAgentsIsNotBoolean_raiseVali
 
     with pytest.raises(validator.ValidationError):
         loader.load_agent_group_yaml(io.StringIO(yaml_agent_group_data))
+
+
+def testAgentGroupSpecValidation_whenArgTypeIsSecret_noRaise() -> None:
+    yaml_agent_group_data = """
+        kind: "AgentGroup"
+        description: "Agent group with a secret argument"
+        agents:
+            - key: agent/ostorlab/nmap
+              args:
+                - name: api_key
+                  type: secret
+                  value: '{"v": 1, "type": "string", "nonce": "", "ct": "", "recipients": {}}'
+    """
+
+    data = loader.load_agent_group_yaml(io.StringIO(yaml_agent_group_data))
+
+    assert data["agents"][0]["args"][0]["type"] == "secret"

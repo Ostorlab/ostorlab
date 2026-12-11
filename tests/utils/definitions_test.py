@@ -13,3 +13,11 @@ def testArgConvertStr_whenTargetTypeIsInt_returnsInt() -> None:
     """Test convert_str for int type."""
     assert definitions.Arg.convert_str("18439", "int") == 18439
     assert isinstance(definitions.Arg.convert_str("18439", "int"), int)
+
+
+def testArgConvertStr_whenTargetTypeIsSecret_shouldKeepTheEnvelopeUnchanged() -> None:
+    envelope = '{"v": 1, "type": "string", "nonce": "", "ct": "", "recipients": {}}'
+
+    converted = definitions.Arg.convert_str(envelope, "secret")
+
+    assert converted == envelope
