@@ -1,6 +1,8 @@
 """Unit tests for scan handler module."""
 
+import base64
 import json
+import logging
 from typing import Any
 
 import docker
@@ -827,3 +829,66 @@ def testStartScanLoop_whenPrivateKeyProvided_shouldForwardItWithTheScannerIdToSt
         start_scan_mock.call_args.kwargs["scanner_id"]
         == "0b6f4c1e-2f5a-4d8e-9c3b-7a1d2e4f6a8b"
     )
+
+
+def testHandleMessages_whenSecretArgumentCannotBeDecrypted_shouldReturnTheScanToTheQueue(
+    mocker: plugin.MockerFixture, caplog: pytest.LogCaptureFixture
+) -> None:
+    runner = _mock_reserved_scan(mocker)
+    envelope = json.dumps({"v": 1, "type": "string", "recipients": {}})
+    secret_scan = {
+        "id": 42,
+        "referenceScanId": 476862,
+        "agentGroup": {
+            "key": "test/group",
+            "agents": [
+                {
+                    "key": "agent/ostorlab/nmap",
+                    "version": "1.0.0",
+                    "args": [
+                        {
+                            "name": "api_key",
+                            "type": "secret",
+                            "value": base64.b64encode(envelope.encode()).decode(),
+                        }
+                    ],
+                }
+            ],
+        },
+    }
+    runner.execute.side_effect = [
+        {"data": {"scans": {"scans": [{"id": 42}]}}},
+        {"data": {"updateScan": {"success": True, "scan": secret_scan}}},
+        {"data": {"updateScan": {"success": True}}},
+    ]
+    select_runtime_mock = mocker.patch(
+        "ostorlab.scanner.callbacks.registry.select_runtime"
+    )
+    state_reporter = scanner_state_reporter.ScannerStateReporter(
+        scanner_id="0b6f4c1e-2f5a-4d8e-9c3b-7a1d2e4f6a8b",
+        hostname="test-host",
+        ip="192.168.0.1",
+    )
+    scan_handler_instance = scan_handler.ScanHandler(
+        state_reporter=state_reporter,
+        private_key=x25519.X25519PrivateKey.generate(),
+    )
+    caplog.set_level(logging.DEBUG)
+
+    with pytest.raises(RuntimeError, match="stop"):
+        scan_handler_instance.handle_messages(runner, api_key="test_key")
+
+    rollback_request = runner.execute.call_args.kwargs["request"]
+    assert json.loads(rollback_request.data["variables"]) == {
+        "scanId": 42,
+        "progress": "not_started",
+        "scannerId": None,
+    }
+    assert select_runtime_mock.call_count == 0
+    rollback_logs = "\n".join(
+        f"{record.getMessage()}\n{record.exc_text or ''}"
+        for record in caplog.records
+        if record.name == "ostorlab.scanner.scan_handler"
+    )
+    assert "not sealed for this scanner" in caplog.text
+    assert envelope not in rollback_logs

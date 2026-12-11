@@ -46,6 +46,8 @@ from ostorlab.cli import install_agent
 from ostorlab.runtimes import definitions
 from ostorlab.runtimes import registry
 from ostorlab.runtimes.local import runtime as local_runtime
+from ostorlab.scanner import secrets
+from ostorlab.utils import definitions as utils_definitions
 from ostorlab.utils import release_channel
 from ostorlab.utils import scanner_state_reporter
 
@@ -550,6 +552,92 @@ def _extract_runtime_labels(request: dict[str, Any]) -> dict[str, str]:
     return {REFERENCE_SCAN_ID_LABEL: str(reference_scan_id_value)}
 
 
+def _decrypt_secret_arg(
+    arg: utils_definitions.Arg,
+    agent_key: str,
+    scanner_id: str,
+    private_key: x25519.X25519PrivateKey,
+    reference_scan_id: int,
+) -> utils_definitions.Arg:
+    if not isinstance(arg.value, str):
+        raise secrets.SecretDecryptionError(
+            f"Secret argument {arg.name!r} of agent {agent_key!r} has no envelope."
+        )
+    try:
+        original_type, value = secrets.decrypt(
+            envelope=arg.value,
+            scanner_id=scanner_id,
+            private_key=private_key,
+            reference_scan_id=reference_scan_id,
+            agent_key=agent_key,
+            arg_name=arg.name,
+        )
+    except secrets.SecretDecryptionError as e:
+        raise secrets.SecretDecryptionError(
+            f"Secret argument {arg.name!r} of agent {agent_key!r}: {e}"
+        ) from None
+    try:
+        converted_value = utils_definitions.Arg.convert_str(
+            value_str=value, target_type=original_type
+        )
+    except ValueError:
+        raise secrets.SecretDecryptionError(
+            f"Secret argument {arg.name!r} of agent {agent_key!r} is invalid for type {original_type!r}."
+        ) from None
+    return utils_definitions.Arg(
+        name=arg.name,
+        type=original_type,
+        value=converted_value,
+        description=arg.description,
+    )
+
+
+def _decrypt_secret_args(
+    agent_group_definition: definitions.AgentGroupDefinition,
+    request: dict[str, Any],
+    scanner_id: str | None,
+    private_key: x25519.X25519PrivateKey | None,
+) -> None:
+    """Replace each secret argument by its decrypted value and original type, as if it was sent in plaintext.
+
+    Raises:
+        secrets.SecretDecryptionError: A secret argument cannot be decrypted, the scanner has no private key, or
+            the scan has no reference scan id. The message never contains the envelope or the value.
+    """
+    has_secret_args = any(
+        arg.type == secrets.SECRET_ARG_TYPE
+        for agent in agent_group_definition.agents
+        for arg in agent.args
+    )
+    if has_secret_args is False:
+        return
+    if scanner_id is None or private_key is None:
+        raise secrets.SecretDecryptionError(
+            "The scan has secret arguments and the scanner has no private key."
+        )
+    try:
+        reference_scan_id = int(cast(str | int, request.get("referenceScanId")))
+    except (TypeError, ValueError):
+        reference_scan_id = 0
+    if reference_scan_id <= 0:
+        raise secrets.SecretDecryptionError(
+            "The scan has secret arguments and no reference scan id."
+        )
+    for agent in agent_group_definition.agents:
+        agent.args = [
+            _decrypt_secret_arg(
+                arg=arg,
+                agent_key=agent.key,
+                scanner_id=scanner_id,
+                private_key=private_key,
+                reference_scan_id=reference_scan_id,
+            )
+            if arg.type == secrets.SECRET_ARG_TYPE
+            else arg
+            for arg in agent.args
+        ]
+
+
 def _extract_channel(request: dict[str, Any]) -> str | None:
     channel = request.get("channel")
     if channel is None:
@@ -590,6 +678,8 @@ def start_scan(
     """Responsible for triggering an Ostorlab scan, after receiving a scan from the API.
 
     A paused scan resumes from its snapshot, the runtime raises `SnapshotRestoreError` when it cannot be restored.
+    The secret arguments are decrypted before the agents are installed, and a scan whose secret arguments cannot
+    be decrypted raises `secrets.SecretDecryptionError`, so it is returned to the queue.
 
     Args:
         request: API response data for the scan.
@@ -606,6 +696,12 @@ def start_scan(
         agent_group_data = request.get("agentGroup") or {}
         agent_group_definition = _extract_agent_group_definition(
             request=agent_group_data
+        )
+        _decrypt_secret_args(
+            agent_group_definition=agent_group_definition,
+            request=request,
+            scanner_id=scanner_id,
+            private_key=private_key,
         )
         extracted_assets = _extract_assets(asset_data=request.get("asset"))
         # The runtime skips asset injection only on None. An empty list still creates an

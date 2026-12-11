@@ -2,17 +2,15 @@
 
 import base64
 import json
-import os
 import pathlib
 from typing import Any
 
 import pytest
-from cryptography.hazmat.primitives import hpke
 from cryptography.hazmat.primitives.asymmetric import x25519
-from cryptography.hazmat.primitives.ciphers import aead
 
 from ostorlab.scanner import private_key
 from ostorlab.scanner import secrets
+from tests.scanner import secret_envelopes
 
 SHARED_VECTOR_PATH = pathlib.Path(__file__).parent / "secrets_vector.json"
 SCANNER_ID = "0b6f4c1e-2f5a-4d8e-9c3b-7a1d2e4f6a8b"
@@ -21,44 +19,8 @@ AGENT_KEY = "agent/ostorlab/nmap"
 ARG_NAME = "api_key"
 
 
-def _encode(raw: bytes) -> str:
-    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
-
-
 def _decode(encoded: str) -> bytes:
     return base64.urlsafe_b64decode(f"{encoded}{'=' * (-len(encoded) % 4)}")
-
-
-def _seal(
-    value: str,
-    original_type: str,
-    recipients: dict[str, x25519.X25519PublicKey],
-    reference_scan_id: int = REFERENCE_SCAN_ID,
-    agent_key: str = AGENT_KEY,
-    arg_name: str = ARG_NAME,
-) -> dict[str, Any]:
-    data_key = aead.AESGCM.generate_key(bit_length=256)
-    nonce = os.urandom(12)
-    ciphertext = aead.AESGCM(data_key).encrypt(
-        nonce, value.encode(), f"{reference_scan_id}/{agent_key}/{arg_name}".encode()
-    )
-    suite = hpke.Suite(hpke.KEM.X25519, hpke.KDF.HKDF_SHA256, hpke.AEAD.AES_256_GCM)
-    return {
-        "v": 1,
-        "type": original_type,
-        "nonce": _encode(nonce),
-        "ct": _encode(ciphertext),
-        "recipients": {
-            scanner_id: _encode(
-                suite.encrypt(
-                    data_key,
-                    public_key,
-                    info=f"ostorlab-secret-args/v1/{reference_scan_id}/{scanner_id}".encode(),
-                )
-            )
-            for scanner_id, public_key in recipients.items()
-        },
-    }
 
 
 @pytest.fixture(name="scanner_key")
@@ -68,13 +30,16 @@ def fixture_scanner_key() -> x25519.X25519PrivateKey:
 
 @pytest.fixture(name="envelope")
 def fixture_envelope(scanner_key: x25519.X25519PrivateKey) -> dict[str, Any]:
-    return _seal(
+    return secret_envelopes.seal(
         value="s3cr3t-ü",
         original_type="string",
         recipients={
             SCANNER_ID: scanner_key.public_key(),
             "other-scanner": x25519.X25519PrivateKey.generate().public_key(),
         },
+        reference_scan_id=REFERENCE_SCAN_ID,
+        agent_key=AGENT_KEY,
+        arg_name=ARG_NAME,
     )
 
 
@@ -108,10 +73,13 @@ def testDecrypt_whenEnvelopeIsTheSharedVector_shouldReturnTheExpectedTypeAndValu
 def testDecrypt_whenSealedForTheScanner_shouldReturnTheOriginalTypeAndValue(
     scanner_key: x25519.X25519PrivateKey, original_type: str, value: str
 ) -> None:
-    envelope = _seal(
+    envelope = secret_envelopes.seal(
         value=value,
         original_type=original_type,
         recipients={SCANNER_ID: scanner_key.public_key()},
+        reference_scan_id=REFERENCE_SCAN_ID,
+        agent_key=AGENT_KEY,
+        arg_name=ARG_NAME,
     )
 
     decrypted = secrets.decrypt(
@@ -185,10 +153,13 @@ def testDecrypt_whenMovedToAnotherScanAgentOrArgument_shouldRaiseError(
 def testDecrypt_whenSealedDataKeyIsMovedToAnotherScanner_shouldRaiseError(
     scanner_key: x25519.X25519PrivateKey,
 ) -> None:
-    envelope = _seal(
+    envelope = secret_envelopes.seal(
         value="s3cr3t",
         original_type="string",
         recipients={"other-scanner": scanner_key.public_key()},
+        reference_scan_id=REFERENCE_SCAN_ID,
+        agent_key=AGENT_KEY,
+        arg_name=ARG_NAME,
     )
     envelope["recipients"][SCANNER_ID] = envelope["recipients"].pop("other-scanner")
 
@@ -209,7 +180,7 @@ def testDecrypt_whenEnvelopeIsTampered_shouldRaiseError(
 ) -> None:
     raw_field = bytearray(_decode(envelope[field]))
     raw_field[0] ^= 1
-    envelope[field] = _encode(bytes(raw_field))
+    envelope[field] = secret_envelopes.encode(bytes(raw_field))
 
     with pytest.raises(secrets.SecretDecryptionError):
         secrets.decrypt(

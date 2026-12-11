@@ -15,7 +15,9 @@ type ArgumentValue = Optional[
 class Arg:
     """Data class holding a definition of an argument for an agent.
     The actual type of value will be determined using the type attribute.
-    The type could be one of the following: string, number, boolean, binary array, or object."""
+    The type could be one of the following: string, number, boolean, binary array, object, or secret.
+    A secret value is an encrypted envelope, replaced by its decrypted value and original type before the agents
+    start."""
 
     name: str
     type: str
@@ -75,6 +77,8 @@ class Arg:
                 return value_str.split(",")
         elif target_type == "object":
             return cast(ArgumentValue, json.loads(value_str))
+        elif target_type == "secret":
+            return value_str
         else:
             raise ValueError(f"Unsupported argument type: {target_type}")
 
