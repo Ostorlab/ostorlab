@@ -7,6 +7,7 @@ import docker
 import httpx
 import pytest
 import tenacity
+from cryptography.hazmat.primitives.asymmetric import x25519
 from pytest_mock import plugin
 
 from ostorlab import auto_updater
@@ -392,6 +393,8 @@ def testHandleMessages_whenGcpCredentialProvided_forwardsItToStartScan(
         gcp_logging_credential="gcp-credential",
         snapshot_settings=None,
         api_url=None,
+        scanner_id="GGBD-DJJD-DKJK-DJDD",
+        private_key=None,
     )
 
 
@@ -783,3 +786,44 @@ def testHandleMessages_whenAutoUpdateRunsInTheOfficialDockerImage_neverChecksFor
 
     get_update_mock.assert_not_called()
     runner.execute.assert_called_once()
+
+
+def testStartScanLoop_whenPrivateKeyProvided_shouldForwardItWithTheScannerIdToStartScan(
+    mocker: plugin.MockerFixture,
+) -> None:
+    mocker.patch(
+        "ostorlab.scanner.scan_handler.authenticated_runner.AuthenticatedAPIRunner"
+    )
+    mocker.patch(
+        "ostorlab.scanner.scan_handler.scanner_conf.ScannerConfig.from_json",
+        return_value=mocker.MagicMock(
+            api_key="scanner-key", scan_resource_requirements={}
+        ),
+    )
+    mocker.patch(
+        "ostorlab.scanner.scan_handler.scanner_runner.ScannerAPIRunner",
+        return_value=_mock_reserved_scan(mocker),
+    )
+    start_scan_mock = mocker.patch(
+        "ostorlab.scanner.scan_handler.callbacks.start_scan", return_value="42"
+    )
+    scanner_private_key = x25519.X25519PrivateKey.generate()
+    state_reporter = scanner_state_reporter.ScannerStateReporter(
+        scanner_id="0b6f4c1e-2f5a-4d8e-9c3b-7a1d2e4f6a8b",
+        hostname="test-host",
+        ip="192.168.0.1",
+    )
+
+    with pytest.raises(RuntimeError, match="stop"):
+        scan_handler.start_scan_loop(
+            api_key="api-key",
+            scanner_id="0b6f4c1e-2f5a-4d8e-9c3b-7a1d2e4f6a8b",
+            state_reporter=state_reporter,
+            private_key=scanner_private_key,
+        )
+
+    assert start_scan_mock.call_args.kwargs["private_key"] is scanner_private_key
+    assert (
+        start_scan_mock.call_args.kwargs["scanner_id"]
+        == "0b6f4c1e-2f5a-4d8e-9c3b-7a1d2e4f6a8b"
+    )

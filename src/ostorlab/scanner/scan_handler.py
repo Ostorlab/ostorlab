@@ -11,6 +11,7 @@ from typing import Any
 import docker
 import httpx
 import tenacity
+from cryptography.hazmat.primitives.asymmetric import x25519
 from docker.models import services
 
 from ostorlab import auto_updater
@@ -64,8 +65,10 @@ class ScanHandler:
         api_url: str | None = None,
         retry_wait: tenacity.wait.WaitBaseT | None = None,
         auto_update: bool = False,
+        private_key: x25519.X25519PrivateKey | None = None,
     ) -> None:
         self._state_reporter = state_reporter
+        self._private_key = private_key
         self._auto_updater = auto_updater.AutoUpdater()
         self._auto_update = auto_update
         if (
@@ -315,6 +318,8 @@ class ScanHandler:
                 gcp_logging_credential=self._gcp_logging_credential,
                 snapshot_settings=self._snapshot_settings,
                 api_url=self._api_url,
+                scanner_id=self._state_reporter.scanner_id,
+                private_key=self._private_key,
             )
             if started_scan_id is None:
                 logger.warning(
@@ -406,6 +411,7 @@ def start_scan_loop(
     api_url: str | None = None,
     scanner_url: str | None = None,
     auto_update: bool = False,
+    private_key: x25519.X25519PrivateKey | None = None,
 ) -> None:
     """Fetching the scanner configuration and starting the API polling loop.
 
@@ -419,6 +425,7 @@ def start_scan_loop(
         api_url: Ostorlab API GraphQL endpoint, None for the default one.
         scanner_url: Ostorlab scanner GraphQL endpoint, None for the default one.
         auto_update: Whether to update to the latest ostorlab version (oxo tool) on PyPI.
+        private_key: Scanner private key decrypting the secret arguments, None when not configured.
     """
     logger.info("Fetching scanner configuration.")
     runner = authenticated_runner.AuthenticatedAPIRunner(
@@ -446,6 +453,7 @@ def start_scan_loop(
         snapshot_settings=snapshot_settings,
         api_url=api_url,
         auto_update=auto_update,
+        private_key=private_key,
     )
     try:
         scan_handler.handle_messages(runner=s_runner, api_key=api_key)

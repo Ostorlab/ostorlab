@@ -332,6 +332,7 @@ def scanner(
             api_url=api_url,
             scanner_url=scanner_url,
             auto_update=ctx.obj.get("auto_update") is True,
+            private_key=private_key,
         )
 
 
@@ -364,6 +365,7 @@ def start_scanner(
     api_url: str | None = None,
     scanner_url: str | None = None,
     auto_update: bool = False,
+    private_key: x25519.X25519PrivateKey | None = None,
 ) -> None:
     """Run the API polling loop reserving and starting scans.
 
@@ -379,6 +381,7 @@ def start_scanner(
         api_url: Ostorlab API GraphQL endpoint, None for the default one.
         scanner_url: Ostorlab scanner GraphQL endpoint, None for the default one.
         auto_update: Whether to update to the latest ostorlab version (oxo tool) on PyPI.
+        private_key: Scanner private key decrypting the secret arguments, None when not configured.
     """
     _configure_file_logging(log_file, log_level)
     _configure_gcp_logging(gcp_logging_credential, scanner_id)
@@ -402,4 +405,5 @@ def start_scanner(
         api_url=api_url,
         scanner_url=scanner_url,
         auto_update=auto_update,
+        private_key=private_key,
     )

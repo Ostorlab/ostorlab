@@ -12,6 +12,7 @@ from typing import Optional
 from typing import cast
 
 import docker
+from cryptography.hazmat.primitives.asymmetric import x25519
 
 from ostorlab import exceptions
 from ostorlab.assets import agent as agent_asset
@@ -583,6 +584,8 @@ def start_scan(
     gcp_logging_credential: str | None = None,
     snapshot_settings: definitions.SnapshotSettings | None = None,
     api_url: str | None = None,
+    scanner_id: str | None = None,
+    private_key: x25519.X25519PrivateKey | None = None,
 ) -> Optional[int | str]:
     """Responsible for triggering an Ostorlab scan, after receiving a scan from the API.
 
@@ -595,6 +598,8 @@ def start_scan(
         gcp_logging_credential: GCP Logging JSON credentials for agent containers.
         snapshot_settings: Snapshot storage: paused scans resume from it and the stop scan agent saves to it.
         api_url: Ostorlab API GraphQL endpoint, None for the default one.
+        scanner_id: Id of the scanner running the scan, its entry in the recipients of the secret arguments.
+        private_key: Scanner private key decrypting the secret arguments, None when not configured.
     """
     logger.debug("Triggering scan after receiving scan from API")
     with contextlib.closing(_connect_containers_registry()) as docker_client:
